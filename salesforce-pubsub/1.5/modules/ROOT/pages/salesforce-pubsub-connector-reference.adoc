@@ -8,6 +8,9 @@ Anypoint Connector for Salesforce Pub/Sub (Salesforce Pub/Sub Connector) enables
 
 Default Configuration for Salesforce Pub/Sub Connector.
 
+[[connection-types]]
+Connection types for this configuration are Basic Authentication, OAuth v2.0, OAuth JWT, OAuth Client Credentials, OAuth Username Password, and OAuth SAML. For OAuth JWT reconnection behavior, refer to <<PubsubConfig_Jwt>>.
+
 [%header%autowidth.spread]
 |===
 | Name | Type | Description | Default Value | Required
@@ -171,6 +174,10 @@ The Inactivity Watchdog Scheduler runs only when both *Inactivity Watchdog Sched
 include::connectors::partial$oauth2-description.adoc[]
 
 Uses OAuth 2.0 with a JSON Web Token (JWT) request for user authentication.
+
+include::connectors::partial$salesforce-jwt-access-token-warning.adoc[]
+
+Each time the connector establishes or re-establishes an OAuth JWT connection, it performs a new OAuth login and requests a new access token. A short reconnection *Frequency* can exceed the Salesforce login rate and return a `Login Rate Exceeded` error. Set *Frequency* high enough to stay within your org's login limits. A reconnection strategy on *Subscribe channel listener* or on an operation overrides the strategy on this connection. For that behavior and for *Reconnect Forever*, refer to <<Reconnection>>.
 
 [%header%autowidth.spread]
 |===
@@ -733,7 +740,7 @@ Configures a standard reconnection strategy, which specifies how often to reconn
 [[ReconnectForever]]
 === Reconnect Forever
 
-Configures a forever reconnection strategy by which the connector source or operation attempts to reconnect at a specified frequency for as long as the Mule app runs.
+Configures a forever reconnection strategy by which the connector source or operation attempts to reconnect at a specified frequency for as long as the Mule app runs. Use this strategy when a listener must recover from repeated OAuth session invalidation without stopping after a fixed number of attempts. On the OAuth JWT connection type, set *Frequency* high enough to avoid a Salesforce `Login Rate Exceeded` error.
 
 [%header,cols="20s,25a,30a,15a,10a"]
 |===
@@ -746,6 +753,24 @@ Configures a forever reconnection strategy by which the connector source or oper
 === Reconnection
 
 Configures a reconnection strategy for an operation.
+
+A `<reconnect>` or `<reconnect-forever>` element on a message source, such as *Subscribe channel listener*, or on an operation overrides the reconnection strategy on the connection. *Frequency* (`frequency`) and *Count* (`count`) apply only when the connector establishes or re-establishes the connection. They don't retry an operation that fails while the connection stays open.
+
+For an OAuth JWT connection, each reconnection attempt performs a new OAuth login. If *Count* is finite and the OAuth session is invalidated, the source or operation stops and Mule reports a `RetryPolicyExhausted` error. Use <<ReconnectForever, Reconnect Forever>> so the app keeps trying for as long as it runs, and set *Frequency* high enough to avoid a `Login Rate Exceeded` error. Refer to <<PubsubConfig_Jwt>> and xref:mule-runtime::reconnection-strategy-about.adoc[Reconnection Strategies].
+
+This example sets the listener strategy to reconnect forever, 60 seconds apart. That listener strategy overrides any strategy on the connection:
+
+[source,xml,linenums]
+----
+<salesforce-pub-sub:subscribe-channel-listener channelName="/event/Order_Event__e" config-ref="Salesforce_PubSub_Config">
+    <salesforce-pub-sub:replay-option>
+        <salesforce-pub-sub:earliest/>
+    </salesforce-pub-sub:replay-option>
+    <reconnection>
+        <reconnect-forever frequency="60000"/>
+    </reconnection>
+</salesforce-pub-sub:subscribe-channel-listener>
+----
 
 [%header,cols="20s,25a,30a,15a,10a"]
 |===
