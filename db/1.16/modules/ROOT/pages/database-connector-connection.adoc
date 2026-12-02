@@ -400,7 +400,7 @@ image::database-dependency.png[Pick Maven dependency]
 
 Establishing connections is costly in terms of connectors, the relational database management system (RDBMS) network, and processing overhead. Database Connector supports the use of pooling profiles that enable you to build a connection pool. This is a group of established connections that the connector can use to perform required operations without having to establish new connections every time.
 
-When you configure the *Pooling profile* field in the global element of your application, deselect the *Test connection on checkout* field to improve the connector performance with connection pooling. If you leave the field selected as default (`TRUE`), every time a connection is checked out of the pool, the connection pool performs connectivity checks against the database, which increases the time required for each operation to complete.
+When you configure the *Pooling profile* field in the global element of your application, deselect the *Test connection on checkout* field to improve the connector performance with connection pooling. If you leave the field selected as default (`TRUE`), every time a connection is checked out of the pool, the connection pool performs connectivity checks against the database, which increases the time required for each operation to complete. Long-running operations, large results, and an unresponsive database can still exhaust this pool. See <<connection-pool-exhaustion>>.
 
 All connection type configurations accept the *Pooling profile* field configuration. In JDBC, pooling occurs at the data source level, so to enable pooling, you have to configure the global data source.
 
@@ -446,6 +446,51 @@ In the XML editor, the `<db:pooling-profile>` and `testConnectionOnCheckout="fal
 		</db:oracle-connection>
 	</db:config>
 ----
+
+The example sets *Max wait* to `0`. That value waits indefinitely when the pool is full. For a finite wait, see <<connection-pool-exhaustion>>.
+
+[[connection-pool-exhaustion]]
+=== Avoid Connection Pool Exhaustion
+
+A pooled connection stays checked out for the whole database operation. A long-running statement, a large result the flow hasn't finished reading, or a database that stops responding holds that connection and the Mule thread. When every connection is in use, the next operation waits for one to return. Waiting threads contend for the pool, and the application slows down or times out.
+
+Size the pool for the number of database operations that can run at the same time. Also limit how long an operation waits for a connection, how long a statement can run, and how long the driver waits on the network.
+
+* *Max pool size* is the most connections the pool opens. The default is `5`. Set it for the concurrent database work you expect, and keep it within the connection limit of the database. A pool that's too small makes operations wait. A pool that's too large can overload the database.
+* *Max wait* is how long an operation waits for a connection when the pool is full. *Max wait unit* sets the unit. The default *Max wait* is `0`, which waits indefinitely. Set a value greater than `0`, for example `30` with *Max wait unit* set to `SECONDS`, so the operation fails instead of hanging.
+* *Query timeout* on each operation is how long the JDBC driver waits before it tries to cancel a running statement. The default `0` doesn't cancel the statement. Set a timeout on operations that can run for a long time. See xref:database-connector-select.adoc#configure-the-query-timeout-fields-in-the-select-operation[Configure the Query Timeout Fields in the Select Operation].
+
+The connector doesn't set a driver connection timeout. If the database or the network stops responding, the socket read can block until the driver or the operating system gives up. Set the driver's connection timeout in *Connection properties* when the connection type includes that field. Property names and units come from the JDBC driver.
+
+* MySQL Connector/J uses `connectTimeout` and `socketTimeout`, in milliseconds.
+* The Microsoft JDBC Driver for SQL Server uses `loginTimeout`, in seconds, and `socketTimeout`, in milliseconds.
+
+*Oracle Connection* doesn't include *Connection properties*. To set Oracle network timeouts such as `oracle.net.CONNECT_TIMEOUT` and `oracle.net.READ_TIMEOUT` (milliseconds), use *Generic Connection* and add the properties to the JDBC URL.
+
+For large result sets, *Select* and *Stored procedure* stream results. Read the streamed result in the flow so the connection returns to the pool. A connection stays checked out until the flow ends or the stream is fully consumed. Limit how much data moves with *Fetch size* and *Max rows*. See xref:database-connector-select.adoc#stream-large-results[Stream Large Results].
+
+The following example sets a finite pool wait, MySQL driver timeouts, and a statement timeout:
+
+[source,xml,linenums]
+----
+<db:config name="Database_Config">
+    <db:my-sql-connection host="localhost" port="3306" user="myuser" password="mypass" database="mydb">
+        <db:pooling-profile maxPoolSize="20" minPoolSize="2" maxWait="30" maxWaitUnit="SECONDS"/>
+        <db:connection-properties>
+            <db:connection-property key="connectTimeout" value="10000"/>
+            <db:connection-property key="socketTimeout" value="60000"/>
+        </db:connection-properties>
+    </db:my-sql-connection>
+</db:config>
+
+<flow name="selectFlow">
+    <db:select config-ref="Database_Config" queryTimeout="60" queryTimeoutUnit="SECONDS" fetchSize="200" maxRows="1000">
+        <db:sql>SELECT * FROM large_table</db:sql>
+    </db:select>
+</flow>
+----
+
+`connectTimeout="10000"` gives the driver 10 seconds to open a socket. `socketTimeout="60000"` gives it 60 seconds for a socket read. `queryTimeout="60"` asks the driver to cancel a statement that still runs after 60 seconds.
 
 == Configure an Oracle Connection with TNS Names
 
