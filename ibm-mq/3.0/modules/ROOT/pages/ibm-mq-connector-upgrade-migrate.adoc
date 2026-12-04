@@ -1,74 +1,23 @@
 = Upgrading and Migrating IBM MQ Connector to Version 3.x
 
-Upgrade Anypoint Connector for IBM MQ (IBM MQ Connector) to version 2.x.
+Upgrade Anypoint Connector for IBM MQ (IBM MQ Connector) from version 2.x to version 3.x.
 
 == Supported Upgrade Paths
 
 [%header,cols="50a,50a"]
 |===
 |From Version | To Version
-|1.x |2.x
+|2.x |3.x
 |===
 
-== Changes in This Release
+== Changes
 
-IBM MQ Connector 2.x contains the following changes:
+=== 3.0
 
-* This connector is now compatible with Java 17 only.
-* This connector uses the Jakarta Messaging (`jakarta.jms`) namespace, replacing `javax.jms`.
-* The recommended IBM MQ client library is now `com.ibm.mq.jakarta.client`, replacing `com.ibm.mq.allclient`.
-* The `enableXa` attribute is removed from the connection configuration.
-* IBM MQ Connector provides separate connection types for XA and non-XA transactions. You can now select the new *IBM MQ XA Connection* type in the *IBM MQ Config* window. This new connection type replaces the previous `enableXa` attribute on a single connection.
-* The existing *IBM MQ Connection* type is now used only for non-XA scenarios.
-* The connection element is renamed from `<ibm-mq:connection>` to `<ibm-mq:ibm-mq-connection>`.
-* The *XA connection pool* configuration (*Min Pool Size*, *Max Pool Size*, and *Max Idle Seconds*) applies only to the *IBM MQ XA Connection* type.
-* These libraries are upgraded:
-
-** The `jakarta.jms-api` library is upgraded to version 3.1.0, replacing `javax.jms-api`.
-** The IBM MQ client library is upgraded to `com.ibm.mq.jakarta.client` version 9.4.5.1.
-** The Spring framework is upgraded to version 6.2.19.
-** The Mule JMS client library is upgraded to version 2.0.1.
-
-In version 1.x, you configured the connection by using the `<ibm-mq:connection>` element, and you enabled XA transactions by setting the `enableXa` attribute on that same connection:
-
-[source,xml,linenums]
-----
-<ibm-mq:config name="IBM_MQ_Config">
-  <ibm-mq:connection enableXa="true">
-    <ibm-mq:connection-mode>
-      <ibm-mq:client host="0.0.0.0" port="1414" queueManager="QM1" channel="DEV.ADMIN.SVRCONN"/>
-    </ibm-mq:connection-mode>
-  </ibm-mq:connection>
-</ibm-mq:config>
-----
-
-In version 2.x, configure XA transactions using the new *IBM MQ XA Connection* connection type:
-
-[source,xml,linenums]
-----
-<ibm-mq:config name="IBM_MQ_Config">
-  <ibm-mq:ibm-mq-xa-connection>
-    <ibm-mq:connection-mode>
-      <ibm-mq:client host="0.0.0.0" port="1414" queueManager="QM1" channel="DEV.ADMIN.SVRCONN"/>
-    </ibm-mq:connection-mode>
-  </ibm-mq:ibm-mq-xa-connection>
-</ibm-mq:config>
-----
-
-Non-XA connections require the element rename only. Change `<ibm-mq:connection>` to `<ibm-mq:ibm-mq-connection>`:
-
-[source,xml,linenums]
-----
-<ibm-mq:config name="IBM_MQ_Config">
-  <ibm-mq:ibm-mq-connection>
-    <ibm-mq:connection-mode>
-      <ibm-mq:client host="0.0.0.0" port="1414" queueManager="QM1" channel="DEV.ADMIN.SVRCONN"/>
-    </ibm-mq:connection-mode>
-  </ibm-mq:ibm-mq-connection>
-</ibm-mq:config>
-----
-
-Both connection types accept the same connection parameters. The *IBM MQ XA Connection* type adds the *Min Pool Size* (`minPoolSize`), *Max Pool Size* (`maxPoolSize`), and *Max Idle Seconds* (`maxIdleSeconds`) XA connection pool parameters, which default to `4`, `32`, and `60`. For more information, see xref:ibm-mq-xml-ref.adoc#config_xa_connection[IBM MQ XA Connection].
+* Spring is removed from this connector. Connection caching uses the Mule JMS client 3.0.0 connection factory. An application that uses Spring classes previously supplied by this connector must add Spring to the application. See xref:index.adoc#configure-connections-caching[Configure Connections Caching].
+* The Mule JMS client library is upgraded to version 3.0.0. See xref:ibm-mq-xml-ref.adoc#default-caching[Default Caching].
+* When connection caching is enabled, the connector applies the *Client ID* to the cached connection only. The IBM MQ connection factory client ID stays unset, which avoids `JMSCC0111` errors on topic consumers. See xref:index.adoc#client-id[Identify the Connection Client].
+* When a broker or network drop deactivates the session cache, the connector creates a new JMS session. It records recovered sessions so stop and reconnect still apply, and it keeps the inactive-cache failure when session creation fails. See xref:index.adoc#session-cache-recovery[Configure Connections Caching].
 
 == Requirements
 
@@ -82,41 +31,42 @@ Ensure your system meets the following compatibility requirements before you per
 |Anypoint Studio |7.21 and later
 |===
 
-Mule versions 4.4, 4.6, and 4.9 are not supported. Applications on these versions must remain on IBM MQ Connector 1.x. Upgrade the Mule runtime and JDK in all environments before you upgrade the connector, because the connector doesn't load on earlier runtimes.
+This connector requires Mule runtime 4.10 or later and JDK 17.
 
 == Upgrade Prerequisites
 
-Before you perform the upgrade, create a backup of your files, data, and configuration in case you need to restore to the previous version.
+Before you perform the upgrade, you must:
+
+. Create a backup of your files, data, and configuration in case you need to restore to the previous version.
+. Upgrade a version 1.x application to version 2.x before you upgrade it to version 3.x.
+. Confirm that every environment runs Mule runtime 4.10 or later and uses JDK 17.
+. If the application uses Spring classes that this connector supplied in version 2.x, add those Spring dependencies to the application.
 
 == Upgrade Steps
 
-Follow these steps to perform the upgrade to version 2.x:
+Follow these steps to perform the upgrade from IBM MQ Connector 2.x to IBM MQ Connector 3.x:
 
-. In Anypoint Studio, create a Mule project.
+. In Anypoint Studio, open the Mule project.
 . In the *Mule Palette* view, click *Search in Exchange*.
 . In *Add Dependencies to Project*, enter `ibm mq` in the search field.
 . In *Available modules*, select *IBM MQ Connector* and click *Add*.
 . Click *Finish*.
-. Verify that the IBM MQ Connector dependency version is `2.x` in the project's `pom.xml` file:
+. Verify that the IBM MQ Connector dependency version is `3.x` in the project's `pom.xml` file. For example, if you are upgrading to 3.0.0, the dependency version is `3.0.0`.
 +
 [source,xml,linenums]
 ----
 <dependency>
   <groupId>com.mulesoft.connectors</groupId>
   <artifactId>mule-ibm-mq-connector</artifactId>
-  <version>2.0.0</version>
+  <version>3.0.0</version>
   <classifier>mule-plugin</classifier>
 </dependency>
 ----
 
-Studio upgrades the connector automatically, but configuration changes are required.
+Studio upgrades the connector automatically. Version 3.0 keeps the same connection elements, operations, and sources as version 2.x.
 
-== Post-Upgrade Steps
+Keep the IBM MQ client library `com.ibm.mq.jakarta.client` version 9.4.5.1:
 
-After you install the latest version of the connector, complete the following steps:
-
-. Replace the `com.ibm.mq.allclient` library with the Jakarta Messaging client library in the project's `pom.xml` file:
-+
 [source,xml,linenums]
 ----
 <dependency>
@@ -125,15 +75,6 @@ After you install the latest version of the connector, complete the following st
     <version>9.4.5.1</version>
 </dependency>
 ----
-+
-If you keep the `com.ibm.mq.allclient` library, the connector wraps it to expose a `jakarta.jms` connection factory. This backward compatibility support is best-effort only. For details and limitations, see xref:index.adoc#javax-client-library[Support for the Legacy javax.jms Client Library].
-. Rename each `<ibm-mq:connection>` element to `<ibm-mq:ibm-mq-connection>`.
-. In each *IBM MQ Config* global element that uses XA transactions, change the *Connection* field to *IBM MQ XA Connection*.
-. Remove any reference to the `enableXa` attribute, if present, because it no longer exists on the connection configuration.
-. Move any *XA connection pool* configuration (*Min Pool Size*, *Max Pool Size*, and *Max Idle Seconds*) to the new XA connection element.
-. Make sure all environments run on Mule 4.10 or later and use JDK 17, and update the Maven build configuration to use a JDK 17 toolchain.
-
-For more information, see xref:ibm-mq-transactions.adoc[Handling Transactions in IBM MQ].
 
 == Verify the Upgrade
 
@@ -141,44 +82,36 @@ After you install the latest version of the connector, follow these steps to ver
 
 . In Studio, verify that there are no errors in the *Problems* or *Console* views.
 . Verify that there are no problems in the project `pom.xml` file.
-. Verify that no `enableXa` attributes and no `<ibm-mq:connection>` elements remain in your configurations.
 . Test the connection to verify that the operations work.
-. Verify that the application log doesn't contain a warning about the legacy `javax.jms` client library.
-. If your app uses XA transactions, verify that the corresponding XA connection type is configured and that transactions still commit and roll back as expected.
-
-== Revert the Upgrade
-
-If it is necessary to revert to the previous version of IBM MQ Connector, change the `mule-ibm-mq-connector` dependency version in the project's `pom.xml` file to the previous version, and revert any XA connection elements back to the `<ibm-mq:connection>` element with the `enableXa` attribute set. Restore the `com.ibm.mq.allclient` IBM MQ client library.
-
-You must update the project's `pom.xml` file in Anypoint Studio.
-
-Reverting requires an environment that is compatible with version 1.x requirements.
+. If the application uses a *Client ID* with connection caching, publish or consume a topic message and confirm that the connection succeeds.
+. If the application uses Spring classes, confirm that those classes resolve from the application dependencies.
 
 == Troubleshooting
 
-If you encounter issues, perform these troubleshooting steps.
+=== Troubleshoot Missing Spring Classes
 
-=== Troubleshoot Startup Parse Failures
+If the application fails to start because a Spring class is missing, add the Spring dependencies that the application uses. This connector doesn't include Spring.
 
-If the application fails to start with an unknown-attribute or unknown-element error, follow these steps:
+=== Troubleshoot Client ID Errors With Caching
 
-. Replace the `enableXa="true"` attribute with the `<ibm-mq:ibm-mq-xa-connection>` element.
-. Rename `<ibm-mq:connection>` elements to `<ibm-mq:ibm-mq-connection>`.
+If a topic consumer fails with `JMSCC0111` while connection caching is enabled, set the *Client ID* on the connection. The connector applies that value to the cached connection and leaves the IBM MQ connection factory client ID unset. See xref:index.adoc#client-id[Identify the Connection Client].
 
-=== Troubleshoot Runtime Compatibility Issues
+=== Troubleshoot an Inactive Session Cache
 
-If the application fails to deploy with a JDK or Mule runtime error, follow these steps:
+If the connector can't create a session after a broker or network drop, restore connectivity to the broker and retry the operation. When session creation fails, the connector preserves the inactive-cache failure. See xref:index.adoc#session-cache-recovery[Configure Connections Caching].
 
-. Upgrade to Mule 4.10 or later. Earlier versions can't load this connector version.
-. Upgrade to JDK 17.
+== Revert the Upgrade
 
-=== Troubleshoot Connection Failures That Report shim:javax-fallback
+If it is necessary to revert to the previous version of IBM MQ Connector, change the `mule-ibm-mq-connector` dependency version in the project's `pom.xml` file to the previous 2.x version.
 
-If connection failure messages end with `[shim:javax-fallback]`, the connector is using the legacy `com.ibm.mq.allclient` library through the backward compatibility wrapper. Replace that library with `com.ibm.mq.jakarta.client` 9.4.5.1.
+You must update the project's `pom.xml` file in Anypoint Studio.
+
+Reverting requires an environment that meets the version 2.x requirements.
 
 == See Also
 
 * xref:index.adoc[IBM MQ Connector Overview]
+* xref:ibm-mq-xml-ref.adoc#default-caching[Default Caching]
 * xref:ibm-mq-transactions.adoc[Handling Transactions in IBM MQ]
 * xref:ibm-mq-xml-ref.adoc[IBM MQ Connector Reference]
 * xref:connectors::introduction/introduction-to-anypoint-connectors.adoc[Introduction to Anypoint Connectors]
