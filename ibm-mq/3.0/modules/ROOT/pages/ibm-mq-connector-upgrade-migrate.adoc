@@ -16,8 +16,8 @@ Upgrade Anypoint Connector for IBM MQ (IBM MQ Connector) from version 2.x to ver
 
 * Spring is removed from this connector. Connection caching uses the Mule JMS client 3.0.0 connection factory. An application that uses Spring classes previously supplied by this connector must add Spring to the application. See xref:index.adoc#configure-connections-caching[Configure Connections Caching].
 * The Mule JMS client library is upgraded to version 3.0.0. See xref:ibm-mq-xml-ref.adoc#default-caching[Default Caching].
-* When connection caching is enabled, the connector applies the *Client ID* to the cached connection only. The IBM MQ connection factory client ID stays unset, which avoids `JMSCC0111` errors on topic consumers. See xref:index.adoc#client-id[Identify the Connection Client].
-* When a broker or network drop deactivates the session cache, the connector creates a new JMS session. It records recovered sessions so stop and reconnect still apply, and it keeps the inactive-cache failure when session creation fails. See xref:index.adoc#session-cache-recovery[Configure Connections Caching].
+* With the default *Caching Strategy*, the connector leaves the IBM MQ connection factory client ID unset and sets *Client ID* on the cached connection. IBM MQ raises `JMSCC0111` when `setClientID` runs a second time on that connection. With the `no-caching` strategy, the connector sets *Client ID* on the connection factory. See xref:index.adoc#client-id[Identify the Connection Client].
+* When the session cache is inactive and the cache error contains `The JMS connection generation has been reset`, the connector creates a new JMS session. It keeps that session so a later stop can close it. While the connection is reconnecting, requests on that session fail with `The connection is being reset`. If creating the session fails, the connector throws the creation failure and attaches the inactive-cache error to it. See xref:index.adoc#session-cache-recovery[Configure Connections Caching].
 
 == Requirements
 
@@ -83,7 +83,7 @@ After you install the latest version of the connector, follow these steps to ver
 . In Studio, verify that there are no errors in the *Problems* or *Console* views.
 . Verify that there are no problems in the project `pom.xml` file.
 . Test the connection to verify that the operations work.
-. If the application uses a *Client ID* with connection caching, publish or consume a topic message and confirm that the connection succeeds.
+. If the application sets *Client ID* with the default *Caching Strategy*, send or consume a message and confirm that the connection succeeds.
 . If the application uses Spring classes, confirm that those classes resolve from the application dependencies.
 
 == Troubleshooting
@@ -94,11 +94,11 @@ If the application fails to start because a Spring class is missing, add the Spr
 
 === Troubleshoot Client ID Errors With Caching
 
-If a topic consumer fails with `JMSCC0111` while connection caching is enabled, set the *Client ID* on the connection. The connector applies that value to the cached connection and leaves the IBM MQ connection factory client ID unset. See xref:index.adoc#client-id[Identify the Connection Client].
+`JMSCC0111` means IBM MQ received `setClientID` twice on the same connection. With the default *Caching Strategy*, the connector leaves the connection factory client ID unset and sets *Client ID* on the cached connection. With the `no-caching` strategy, the connector sets *Client ID* on the connection factory. See xref:index.adoc#client-id[Identify the Connection Client].
 
 === Troubleshoot an Inactive Session Cache
 
-If the connector can't create a session after a broker or network drop, restore connectivity to the broker and retry the operation. When session creation fails, the connector preserves the inactive-cache failure. See xref:index.adoc#session-cache-recovery[Configure Connections Caching].
+When the cache error contains `The JMS connection generation has been reset`, the connector creates a new JMS session. If that creation fails, the connector throws the creation failure and attaches the inactive-cache error to it. While the connection is reconnecting, requests on the recovered session fail with `The connection is being reset`. Restore connectivity to the broker and retry the operation. See xref:index.adoc#session-cache-recovery[Configure Connections Caching].
 
 == Revert the Upgrade
 

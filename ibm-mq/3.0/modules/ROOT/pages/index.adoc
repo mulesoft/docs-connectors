@@ -184,12 +184,12 @@ Customizing the cache configuration can be done directly in the connection decla
 </ibm-mq:config>
 ----
 
-In Studio, configure these values in the *Caching strategy* field of the connection. For parameter descriptions, see xref:ibm-mq-xml-ref.adoc#default-caching[Default Caching].
+In Studio, configure these values in the *Caching Strategy* field of the connection. For parameter descriptions, see xref:ibm-mq-xml-ref.adoc#default-caching[Default Caching].
 
 IBM MQ Connector 3.0 caches sessions and connections with the Mule JMS client 3.0.0 connection factory. The connector doesn't include Spring. An application that uses Spring classes must supply those classes.
 
 [[session-cache-recovery]]
-When a broker or network drop deactivates the session cache, the connector creates a new JMS session and records recovered sessions so stop and reconnect still apply. If session creation fails, the connector preserves the inactive-cache failure.
+When the session cache is inactive and the cache error contains `The JMS connection generation has been reset`, the connector creates a new JMS session. It keeps that session so a later stop can close it. While the connection is reconnecting, requests on that session fail with `The connection is being reset`. If creating the session fails, the connector throws the creation failure and attaches the inactive-cache error to it.
 
 [[client-id]]
 == Identify the Connection Client
@@ -207,7 +207,7 @@ for identifying an unshared durable subscription.
 
 WARNING: By definition, the client state identified by a `clientId` can be "in use" by only one connection at a time.
 
-When connection caching is enabled, the connector applies this client ID to the cached connection only. The IBM MQ connection factory client ID stays unset, which avoids `JMSCC0111` errors on topic consumers.
+With the default *Caching Strategy*, the connector leaves the IBM MQ connection factory client ID unset and sets *Client ID* on the cached connection. IBM MQ raises `JMSCC0111` when `setClientID` runs a second time on that connection. With the `no-caching` strategy, the connector sets *Client ID* on the connection factory.
 
 == Set Up the Connection Required Libraries
 
@@ -219,7 +219,7 @@ To use IBM MQ Connector, configure the external IBM MQ library. The library must
 
 TIP: Use the IBM MQ Jakarta client library.
 
-This connector uses the Jakarta Messaging (`jakarta.jms`) namespace, so the recommended library is `com.ibm.mq.jakarta.client`:
+This connector uses the Jakarta Messaging (`jakarta.jms`) namespace, so the recommended library is `com.ibm.mq.jakarta.client`. If the application still supplies the legacy client library, see <<javax-client-library>>.
 
 [source,xml,linenums]
 ----
@@ -235,8 +235,9 @@ This connector uses the Jakarta Messaging (`jakarta.jms`) namespace, so the reco
 
 If your application ships the legacy `com.ibm.mq.allclient` library instead, the connector detects it at startup and wraps it so that it exposes a `jakarta.jms` connection factory. This support is provided only for backward compatibility, and it has these limitations:
 
-* The connector logs a warning at startup and a message on the first successful connection test that recommends switching to the Jakarta client library.
-* Connection failure messages are suffixed with `[shim:javax-fallback]`.
+* When the Jakarta client isn't on the classpath and the application supplies `com.ibm.mq.allclient`, the connector logs a warning and wraps that library so it exposes a `jakarta.jms` connection factory.
+* On the first successful connection test, the connector logs that it validated on the javax-fallback path and recommends `com.ibm.mq.jakarta.client`.
+* Connection failure messages end with `[shim:javax-fallback]`.
 * Code that casts directly to IBM MQ-specific subclasses doesn't work through the wrapper.
 
 To get full support, use the `com.ibm.mq.jakarta.client` library.
