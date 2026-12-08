@@ -1,0 +1,96 @@
+:connector-name: SMB
+:lc-connector-name: smb
+:version: 1.0
+
+= Troubleshooting {connector-name} Connector {version}
+
+To troubleshoot Anypoint Connector for {connector-name} ({connector-name} Connector), become familiar with connection failures, Kerberos requirements, and the connector error types.
+
+== Enable Connector Logging
+
+. In Anypoint Studio, open the *Package Explorer* view.
+. Open your application's project.
+. Open `src/main/resources/log4j2.xml`.
+. Add this logger:
++
+[source,xml,linenums]
+----
+<AsyncLogger name="com.mulesoft.connectors.smb" level="DEBUG"/>
+----
+
+DEBUG logging can produce a large amount of output. Use it while you diagnose a problem, and then return the level to `INFO`.
+
+== Kerberos Authentication Fails
+
+Kerberos authentication uses the keytab and the host `krb5.conf` file. The connector doesn't send a password.
+
+To resolve this issue:
+
+. Set *Host* to the SMB server's fully qualified domain name. An IP address isn't sufficient.
+. Confirm that the principal's realm matches the keytab and the KDC configuration in `krb5.conf`.
+. Confirm that the Mule runtime host has `krb5.conf`, either at the platform default location or through `-Djava.security.krb5.conf`.
+. Use a runtime that provides that file. CloudHub and other runtimes without a host `krb5.conf` can't use Kerberos.
+. Confirm that the KDC allows AES encryption types.
+
+To trace the Kerberos login module, set *Kerberos Debug* to `true`. That trace is written to stdout, not to `log4j2.xml`.
+
+== Encryption or Dialect Negotiation Fails
+
+*Use Encryption* requires SMB 3. Set *SMB Dialect* to `SMB3_OR_HIGHER` or `SMB3_1_1_ONLY` when encryption is required. `AUTO` negotiates SMB 2.0.2 through 3.1.1 and doesn't force encryption.
+
+SMB 1 isn't a data protocol. *Multi-Protocol Negotiate* only allows the dialect-discovery handshake.
+
+[[common-throws]]
+== Understand Common Throws
+
+* `SMB:FILE_NOT_FOUND`
++
+The file or directory path doesn't exist. *Exists* doesn't use this error for a missing path. It returns `false`.
+
+* `SMB:ACCESS_DENIED`
++
+The account doesn't have permission for the share or the path.
+
+* `SMB:FILE_ALREADY_EXISTS`
++
+The target already exists. *Write* with mode `CREATE_NEW` and *Copy* or *Rename* with overwrite set to `false` can raise this error.
+
+* `SMB:FILE_LOCK`
++
+Another process has the file open or locked.
+
+* `SMB:DIRECTORY_NOT_EMPTY`
++
+*Delete Directory* was called with *Recursive* set to `false`, and the directory still has contents.
+
+* `SMB:SHARE_NOT_FOUND`
++
+The share name isn't exported by the server.
+
+* `SMB:FILE_IS_A_DIRECTORY`
++
+The path is a directory, and the operation requires a file. *Read* raises this error for a directory path.
+
+* `SMB:INSUFFICIENT_STORAGE`
++
+The share doesn't have enough space, or a quota is exceeded.
+
+* `SMB:INVALID_PATH`
++
+The path syntax isn't valid on the server.
+
+* `SMB:CONNECTIVITY`
++
+The connector can't establish or keep the SMB session. This error is a child of `MULE:CONNECTIVITY`, so a handler for `MULE:CONNECTIVITY` also catches it.
+
+* `SMB:TIMEOUT`
++
+The connection or a read or write exceeded its timeout. This error is a child of `SMB:CONNECTIVITY`.
+
+An SMB status code that doesn't map to one of these types is raised as `MULE:UNKNOWN`. The status code is included in the error message.
+
+== See Also
+
+* xref:smb-connector-reference.adoc[SMB Connector Reference]
+* xref:connectors::introduction/introduction-to-anypoint-connectors.adoc[Introduction to Anypoint Connectors]
+* https://help.salesforce.com[Salesforce Help]
