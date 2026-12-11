@@ -81,7 +81,7 @@ Subscriber receives only events with a replay ID higher than the specified value
 . Optionally, specify a value for the *Batch events size* field.
 . Click the plus sign (*+*) next to the *Connector configuration* field to configure a global element that can be used by all instances of the *Subscribe channel listener* source in the app.
 . In the *Security* tab, optionally specify the TLS information for the connector.
-. In the *Advanced* tab, optionally specify reconnection information, including a reconnection strategy.
+. In the *Advanced* tab, optionally specify reconnection information, including a reconnection strategy. For gRPC stream closures and idle connection drops, see <<handle-grpc-connection-drops>>.
 . Click *Test Connection* to confirm that Mule can connect with the specified server.
 . Click *OK*.
 
@@ -276,6 +276,72 @@ To check for problems, you can view the app log as follows:
 * If you’re running the app using Mule from the command line, the app log output goes to your operating system console.
 
 Unless the log file path is customized in the app’s log file (`log4j2.xml`), you can also access the app log in the default location `MULE_HOME/logs/<app-name>.log`. You can configure the location of the log path in the app log file `log4j2.xml`.
+
+[[handle-grpc-connection-drops]]
+== Handle gRPC Connection Drops
+
+*Subscribe channel listener* and *Publish event* can fail when intermediate network infrastructure, such as a proxy, load balancer, or firewall, closes an idle gRPC connection. The app log can show errors similar to these:
+
+[source,text]
+----
+io.grpc.StatusRuntimeException: INTERNAL: RST_STREAM closed stream
+----
+
+[source,text]
+----
+UNAVAILABLE: upstream connect error or disconnect/reset before headers
+----
+
+A reconnection strategy restores the connection to Salesforce. It might not re-establish the channel subscription, so a subscriber can appear connected and stop receiving events. Configure the inactivity watchdog and a reconnection strategy so the connector can detect a stalled subscription and recover without restarting the Mule app.
+
+=== Recover a Stalled Subscription
+
+On the connection used by *Subscribe channel listener*, set *Inactivity Watchdog Scheduler Frequency*. The scheduler stays disabled when the frequency is unset, `0`, or less. If you leave *Inactivity Watchdog Scheduler Time Unit* unset, the connector uses seconds.
+
+The scheduler checks each subscriber at the frequency you set. When the gRPC stream has been silent for more than 5 minutes, the connector starts a controlled resubscription so event delivery can resume. An empty response counts as activity, including a keep-alive sent when the channel has no platform events, so a quiet channel that still receives keep-alives is not resubscribed. A frequency of 5 minutes is a useful starting point.
+
+For field descriptions, see xref:salesforce-pubsub-connector-reference.adoc#PubsubConfig_Basic[Basic Authentication Connection Type].
+
+This example enables the watchdog on a Basic Authentication connection and retries the listener after a connectivity error. *Frequency (ms)* is the wait between reconnection attempts, in milliseconds. A count of 10 to 20 is a practical starting point when you want retries to stop after repeated failures.
+
+[source,xml,linenums]
+----
+<salesforce-pub-sub:pubsub-config name="Salesforce_PubSub_Config">
+    <salesforce-pub-sub:basic-connection username="${m4-config.username}" password="${m4-config.password}" securityToken="${m4-config.securityToken}" url="${m4-config.url}" inactivityWatchdogSchedulerFrequency="5" inactivityWatchdogSchedulerFrequencyUnit="MINUTES">
+        <reconnection>
+            <reconnect frequency="2000" count="10"/>
+        </reconnection>
+    </salesforce-pub-sub:basic-connection>
+</salesforce-pub-sub:pubsub-config>
+
+<flow name="subscribe-channel">
+    <salesforce-pub-sub:subscribe-channel-listener channelName="/event/Order_Event__e" config-ref="Salesforce_PubSub_Config" eventBatchSize="100">
+        <salesforce-pub-sub:replay-option>
+            <salesforce-pub-sub:latest/>
+        </salesforce-pub-sub:replay-option>
+        <reconnection>
+            <reconnect frequency="2000" count="10"/>
+        </reconnection>
+    </salesforce-pub-sub:subscribe-channel-listener>
+</flow>
+----
+
+To keep retrying transient failures for as long as the app runs, select the *Forever* reconnection strategy, or use `reconnect-forever` in the XML, and set *Frequency (ms)*.
+
+=== Publish Events After a Dropped Connection
+
+*Publish event* can wait indefinitely when the gRPC stream resets and no deadline is set. *Publish Request Timeout* on the connection defaults to `0`, which means the client doesn't apply a deadline. Set *Publish Request Timeout* to a positive value, such as `30` seconds. For an example, see xref:salesforce-pubsub-connector-examples.adoc#publish-request[Configure Publish Request Timeout].
+
+Also set a response timeout and a reconnection strategy on the *Publish event* operation. A transient failure then times out and the operation retries:
+
+[source,xml,linenums]
+----
+<salesforce-pub-sub:publish-event config-ref="Salesforce_PubSub_Config" topic="/event/Order_Event__e" responseTimeout="30" responseTimeoutUnit="SECONDS">
+    <reconnection>
+        <reconnect frequency="2000" count="10"/>
+    </reconnection>
+</salesforce-pub-sub:publish-event>
+----
 
 == See Also
 
