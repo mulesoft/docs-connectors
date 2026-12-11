@@ -400,7 +400,7 @@ image::database-dependency.png[Pick Maven dependency]
 
 Establishing connections is costly in terms of connectors, the relational database management system (RDBMS) network, and processing overhead. Database Connector supports the use of pooling profiles that enable you to build a connection pool. This is a group of established connections that the connector can use to perform required operations without having to establish new connections every time.
 
-When you configure the *Pooling profile* field in the global element of your application, deselect the *Test connection on checkout* field to improve the connector performance with connection pooling. If you leave the field selected as default (`TRUE`), every time a connection is checked out of the pool, the connection pool performs connectivity checks against the database, which increases the time required for each operation to complete.
+When you configure the *Pooling profile* field in the global element of your application, deselect the *Test connection on checkout* field to improve the connector performance with connection pooling. If you leave the field selected as default (`TRUE`), every time a connection is checked out of the pool, the connection pool performs connectivity checks against the database, which increases the time required for each operation to complete. For IBM i with the JT400 driver, leave the field selected so the pool can replace a connection after IBM i ends the server job. See <<connection-pooling>>.
 
 All connection type configurations accept the *Pooling profile* field configuration. In JDBC, pooling occurs at the data source level, so to enable pooling, you have to configure the global data source.
 
@@ -446,6 +446,76 @@ In the XML editor, the `<db:pooling-profile>` and `testConnectionOnCheckout="fal
 		</db:oracle-connection>
 	</db:config>
 ----
+
+[[connection-pooling]]
+=== Configure Connection Pooling for the IBM i JT400 Driver
+
+Use this guidance when you connect to IBM i (AS/400) with the IBM Toolbox for Java JDBC driver (JT400). A *Generic Connection* pools connections with C3P0. The Toolbox driver also pools connections when you use a managed data source. If both pools are active, IBM i opens more `QZDASOINIT` jobs than *Max pool size* allows. Those jobs stay in `TIMW` until each pool releases its connections.
+
+Use the Database Connector pool only:
+
+* Set *Driver class name* to `com.ibm.as400.access.AS400JDBCDriver`.
+* Keep `com.ibm.as400.access.AS400JDBCManagedDataSource`, `com.ibm.as400.access.AS400JDBCManagedConnectionPoolDataSource`, and `com.ibm.as400.access.AS400JDBCConnectionPool` out of this configuration. Those classes keep a second pool inside the driver.
+* If you use a *Data Source Reference Connection*, configure pooling on that data source and leave the connector *Pooling profile* unset.
+
+Tune the C3P0 pool so unused and aging connections close, and so the pool validates a connection before your app uses it. In *Pooling profile*, set these fields:
+
+* *Max idle time* is the number of seconds an unused connection can stay in the pool. The default `0` keeps idle connections, and their `QZDASOINIT` jobs, until the app stops. Set a timeout that matches how long idle IBM i jobs should remain, for example `300`.
+* Leave *Test connection on checkout* selected (`true`). The pool runs a validation query each time it checks out a connection, and replaces the connection if IBM i has ended the `QZDASOINIT` job.
+* *Prepared statement cache size* defaults to `5`. Set it to `0` when stored procedures use `QTEMP` or other connection-scoped temporary objects. See <<jt400-qtemp>>.
+
+*Max connection age* and the validation query aren't connector fields. Add them as *Additional properties*. These properties don't override fields you already set on the pooling profile.
+
+[%header,cols="1,2"]
+|===
+| Key | Value
+
+| `maxConnectionAge`
+| Seconds before C3P0 closes a pooled connection, including a connection that hasn't been idle long enough for *Max idle time* to apply. For example, `1800`. Use `0` for no age limit.
+
+| `preferredTestQuery`
+| A query IBM i can run to validate the connection. For example, `SELECT 1 FROM SYSIBM.SYSDUMMY1`.
+|===
+
+. In Studio, open the *Database Config* window and set *Connection* to *Generic Connection*.
+. Click *Configure* and add the JT400 JDBC driver. For driver visibility, see xref:database-connector-driver-configuration.adoc[Configure Driver Visibility using Mule Maven Plugin].
+. Set *Driver class name* to `com.ibm.as400.access.AS400JDBCDriver`.
+. Set *URL* to the IBM i host, for example `jdbc:as400://host;prompt=false`.
+. On the *Advanced* tab, for *Pooling profile* select *Edit inline*.
+. Set *Max idle time* to `300` and leave *Test connection on checkout* selected.
+. Set *Prepared statement cache size* to `0` if stored procedures use `QTEMP`. Otherwise leave the default.
+. Under *Additional properties*, add key `maxConnectionAge` with value `1800`, and key `preferredTestQuery` with value `SELECT 1 FROM SYSIBM.SYSDUMMY1`.
+
+In the XML editor, the configuration looks like this:
+
+[source,xml,linenums]
+----
+<db:config name="Database_Config">
+    <db:generic-connection driverClassName="com.ibm.as400.access.AS400JDBCDriver"
+                           url="jdbc:as400://host;prompt=false">
+        <db:pooling-profile maxPoolSize="10"
+                            maxIdleTime="300"
+                            testConnectionOnCheckout="true"
+                            preparedStatementCacheSize="0">
+            <db:additional-properties>
+                <db:additional-property key="maxConnectionAge" value="1800"/>
+                <db:additional-property key="preferredTestQuery" value="SELECT 1 FROM SYSIBM.SYSDUMMY1"/>
+            </db:additional-properties>
+        </db:pooling-profile>
+    </db:generic-connection>
+</db:config>
+----
+
+Replace `host` with your IBM i host name. `preparedStatementCacheSize="0"` applies when stored procedures use connection-scoped temporary objects. For other workloads, omit that attribute to keep the default cache size of `5`.
+
+[[jt400-qtemp]]
+==== Stored Procedures That Use QTEMP
+
+On IBM i, the `QTEMP` library belongs to the server job. Each pooled JT400 connection keeps the same `QZDASOINIT` job, so objects in `QTEMP` stay until that connection closes.
+
+C3P0 caches callable statements on the connection when *Prepared statement cache size* is greater than `0`. A stored procedure that reads or writes connection-scoped temporary objects, including objects in `QTEMP`, can then return output parameters from an earlier execution.
+
+Set *Prepared statement cache size* to `0` for those procedures. The connector prepares the statement on every call, which avoids stale output parameters. The pooled connection still reuses the same server job. Clear `QTEMP` in the procedure when each call must start with an empty library.
 
 == Configure an Oracle Connection with TNS Names
 
