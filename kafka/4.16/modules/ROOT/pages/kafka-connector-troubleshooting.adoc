@@ -32,38 +32,55 @@ Add the required truststore files to the main application that uses the Kafka Co
 
 Since Kafka Connector version 3.0.0, the default value for the *DNS Lookup* field was removed to keep the connector backwards compatible. Kafka Connector keeps the same values as the previous version, but now each value corresponds to the following properties:
 
+[%header%autowidth.spread]
+|===
+|Value |Property
+| DEFAULT | use_all_dns_ips
+| USE_ALL_DNS_IPS | use_all_dns_ips
+| RESOLVE_CANONICAL_BOOTSTRAP_SERVERS_ONLY | resolve_canonical_bootstrap_servers_only
+|===
+
+[[publishing-null-values]]
+== Troubleshooting Publishing Null Values and Keys
+
+When the *Publish* operation receives null as input, the operation publishes an empty byte array by default. This behavior also applies to the record key when you don't set *Key*.
+
+The `mule.kafka.publish.useNull` boolean system property continues to control how the connector serializes null message values. In version 4.16.0, use the new `mule.kafka.publish.key.useNull` boolean system property to configure null record keys independently. Both properties apply to the default serializers used by *Publish* and *Bulk Publish*, including transactional producers.
 
 [%header%autowidth.spread]
 |===
-|Value |Property 
-| DEFAULT | use_all_dns_ips 
-| USE_ALL_DNS_IPS | use_all_dns_ips 
-| RESOLVE_CANONICAL_BOOTSTRAP_SERVERS_ONLY | resolve_canonical_bootstrap_servers_only 
+|Property |When set to `true` |When set to `false` or unset
+|`mule.kafka.publish.useNull` |A null message value is published as a Kafka null. It also controls null keys when `mule.kafka.publish.key.useNull` is unset. |A null message value is published as an empty byte array. It also controls null keys when `mule.kafka.publish.key.useNull` is unset.
+|`mule.kafka.publish.key.useNull` |A null or unset *Key* is sent as a Kafka null, independently of the null-value setting. |A null or unset *Key* is sent as an empty byte array, independently of the null-value setting.
 |===
 
-== Troubleshooting Publishing Null Values
+For example, to send null keys as Kafka nulls while retaining empty-byte serialization for null values, start Mule runtime with:
 
-When the *Publish* operation receives a null message value, the operation publishes an empty byte array.
+[source,text]
+----
+-Dmule.kafka.publish.key.useNull=true
+-Dmule.kafka.publish.useNull=false
+----
 
-When you don't set *Key*, the connector sends an empty byte array as the Kafka record key by default.
+To retain the behavior of previous releases, do not configure `mule.kafka.publish.key.useNull`. The connector then uses the existing `mule.kafka.publish.useNull` value for both keys and values.
 
-To publish a null message value, set the `mule.kafka.publish.useNull` boolean system property. To publish a null record key, set the `mule.kafka.publish.key.useNull` boolean system property.
+Configure either property before the default serializer initializes, such as before the Mule application starts. The serializers cache the system-property values at initialization, so changing or clearing a property after application deployment does not change the behavior of an already initialized connector. Restart the affected application after changing either property.
 
-* Set `mule.kafka.publish.useNull=true` to publish null message values. The default is `false`.
-* Set `mule.kafka.publish.key.useNull=true` to send a null record key when *Key* isn't set. The default is `false`.
-* If `mule.kafka.publish.key.useNull` isn't set, the connector uses the `mule.kafka.publish.useNull` value for null-key serialization.
+An explicitly supplied empty key remains an empty byte array. These system properties affect only Java null keys and values. Custom Kafka key or value serializers control their own null-handling behavior.
 
-For further information on how to configure properties, refer to the xref:mule-runtime::mule-app-properties-system.adoc[Use system properties]
+For further information on how to configure properties, refer to the xref:mule-runtime::mule-app-properties-system.adoc[Use system properties] documentation.
 
 == Distribute Messages Published Without a Key
 
-If messages published without a key all land on one partition and the key appears empty, the connector is sending an empty byte array as the record key. Kafka hashes this non-null key like any other key, so every message with the empty key is routed to the same partition.
+If messages published without a key all land on one partition and the key appears empty, the connector is sending an empty byte array as the Kafka record key. Kafka hashes this non-null key like any other key, so every message with the empty key is routed to the same partition.
 
 To distribute messages across partitions, use one of these approaches:
 
 * Set a meaningful *Key*, such as a business key or correlation ID. This preserves ordering for messages that share the same key.
 * Configure the producer *Partitioner* as `UNIFORM_STICKY` or `ROUND_ROBIN`. Use `ROUND_ROBIN` when strict per-message rotation is required. Alternatively, keep the *Partitioner* as `NONE` and set the additional property `partitioner.ignore.keys=true`. All of these options ignore message keys for the producer configuration, so they don't preserve per-key ordering.
-* Set `-Dmule.kafka.publish.key.useNull=true` when Mule runtime starts. This setting is JVM-wide and applies to every Kafka producer in that runtime. The connector then sends a null key when *Key* isn't set, enabling the Kafka producer to distribute messages across partitions.
+* Set `-Dmule.kafka.publish.key.useNull=true` when Mule runtime starts. This sends an unset *Key* as a Kafka null without changing null message-value serialization. The selected Kafka partitioner then determines how records with null keys are distributed.
+
+If `mule.kafka.publish.key.useNull` is unset, the legacy `mule.kafka.publish.useNull` property continues to control both null keys and values. Setting `-Dmule.kafka.publish.useNull=true` sends null keys and values as Kafka nulls, so a null message payload creates a tombstone on compacted topics.
 
 Setting the *Partitioner* to `NONE` without `partitioner.ignore.keys=true` doesn't change the behavior for an unset *Key*.
 
