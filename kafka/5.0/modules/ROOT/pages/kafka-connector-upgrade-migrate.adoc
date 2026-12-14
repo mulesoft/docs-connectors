@@ -1,14 +1,14 @@
-= Upgrading and Migrating Apache Kafka Connector to 5.x
+= Upgrading and Migrating Apache Kafka Connector to 5.0
 :page-aliases: connectors::kafka/kafka-connector-upgrade-migrate.adoc
 
-Upgrade Anypoint Connector for Apache Kafka (Apache Kafka Connector) from 4.x to 5.x.
+Upgrade Anypoint Connector for Apache Kafka (Apache Kafka Connector) from 4.x to 5.0. Review the behavior changes before changing the connector dependency in an existing Mule app.
 
 == Supported Upgrade Paths
 
 [%header,cols="50a,50a"]
 |===
 |From Version | To Version
-|4.x |5.x
+|4.x |5.0
 |===
 
 == Changes in This Release
@@ -17,54 +17,76 @@ Apache Kafka Connector 5.0 includes the following changes:
 
 * This connector is now compatible with Java 17 only.
 * This connector requires Mule 4.9.0 or later and Kafka brokers 2.1.0 or later. The Apache Kafka client library is upgraded to version 4.4.0.
-* In *Bulk Publish*, `KafkaMessageAttributes.partition` is now nullable. Omit the partition or set it to `null` to let Kafka select the partition. An explicit `0` still targets partition 0. Rebuild Java code that constructs `KafkaMessageAttributes` or uses its partition getter or setter to handle nullable values.
-* The *Partitioner* setting now uses Kafka 4 partitioning strategies when no partition is specified. `ROUND_ROBIN` ignores message keys. Review routing assumptions and custom partitioners for Kafka 4.x and Java 17 compatibility.
+* In *Bulk Publish*, `KafkaMessageAttributes.partition` changes from `int` to nullable `Integer`. Omit the partition or set it to `null` to let Kafka select the partition. An explicit `0` still targets partition 0. Rebuild Java code that constructs `KafkaMessageAttributes` or uses its partition getter or setter to handle nullable values and review routing assumptions.
+* The *Partitioner* setting now uses Kafka 4 partitioning strategies when no partition is specified. `DEFAULT` and `NONE` use Kafka's built-in partitioner. `UNIFORM_STICKY` disables adaptive partitioning but does not automatically ignore keys. `ROUND_ROBIN` ignores message keys.
+* Preliminary connection validation now uses a Kafka Admin client cluster-description request instead of listing topics with a temporary consumer. A cluster-description authorization denial is accepted with a warning when the broker is reachable and the client is authenticated. This does not establish permission to publish, consume, or commit; validate the app's actual operations with their intended permissions.
 * Producer configurations can send Mule correlation IDs through Kafka headers. Configure *Send Correlation ID* and *Correlation ID Header*. *Publish* and *Bulk Publish* can override these settings. The default `NEVER` setting preserves existing caller-supplied headers.
-* Consumer configurations and listener sources can propagate a Kafka header value to a Mule correlation ID. Configure *Propagate Correlation ID* and *Correlation ID Header*. The defaults preserve existing event-ID behavior.
-* The *Commit* operation declares `KAFKA:NO_POLL_MADE` for a no-poll condition. *Commit*, *Consume*, *Publish*, and *Bulk Publish* also declare `KAFKA:UNSUPPORTED_VERSION`.
-* *Publish* and *Bulk Publish* now serialize Java null keys and values as Kafka nulls by default when using the connector's default serializers. The `mule.kafka.publish.useNull` system property is removed. Set `mule.kafka.publish.key.useNull=false` or `mule.kafka.publish.value.useNull=false` to restore empty-byte serialization.
+* Consumer configurations and listener sources can propagate a Kafka header value to a Mule correlation ID. Configure *Propagate Correlation ID* and *Correlation ID Header*. *Message Listener* exposes `attributes.correlationId` and adopts a usable incoming value as the event correlation ID. *Batch Message Listener* exposes `record.attributes.correlationId` for each payload record without changing the batch event ID. *Consume* exposes `attributes.correlationId` without changing the calling event ID. The defaults preserve existing event-ID behavior.
+* `MuleKafkaAvroDeserializer` always uses semantic logical-type rendering for consumed Avro `GenericRecord` values. Decimal fields render as exact strings, date and time fields as ISO-8601 strings, and durations as structured objects. The legacy renderer and its cache settings are removed, with no switch to restore the previous representation. Review DataWeave transformations and downstream JSON contracts.
+* The *Commit* operation declares `KAFKA:NO_POLL_MADE` when no in-flight records remain to commit. Review handlers that previously caught this condition as `MULE:UNKNOWN`. *Commit*, *Consume*, *Publish*, and *Bulk Publish* also declare `KAFKA:UNSUPPORTED_VERSION`, a child of `KAFKA:INVALID_CONFIGURATION`, not a connectivity error. Review affected error handlers and inspect the original cause for unsupported API or protocol versions.
+* *Publish* and *Bulk Publish* now serialize Java null keys and values as Kafka nulls by default when using the connector's default serializers. The `mule.kafka.publish.useNull` system property is removed. Set `mule.kafka.publish.key.useNull=false` or `mule.kafka.publish.value.useNull=false` to restore empty-byte serialization. On compacted topics, a null value with a valid key is a tombstone, and Kafka rejects null keys. Review these effects before upgrading.
 * A *Message Listener* or *Batch Message Listener* in `MANUAL` acknowledgment mode logs a bounded warning when an execution completes successfully without a successful *Commit*. Polling, acknowledgment, and redelivery behavior are unchanged.
-* The `Ser Byte Array` field and type are removed from the Kafka record model. Update Java code and transformations that access this field.
+* `KafkaRecordAttributes`, `ConsumerContext`, `Record`, and `KafkaMessageMetadata` are getter-only output models. Their public setters and the `Record` constructor and accessors exposing `SerByteArray` are removed. Update affected Java integrations.
+* Java-serialized Connector 4.x `Record` objects aren't supported for deserialization in Connector 5.0. Drain affected persisted state or migrate it through a version-neutral representation before upgrading. This restriction does not require rewriting existing Kafka broker messages.
 
 
 == Upgrade Prerequisites
 
-Before you perform the upgrade, you must create a backup of your files, data, and configurations in case you need to revert to the previous version.
+Before you perform the upgrade, create a backup of your app, configuration, offsets, and recoverable business state. Review null key and value serialization, Avro transformations, partition assumptions, Java model usage, error handlers, and custom Kafka extensions.
 
-Don't assume that Java-serialized connector output objects stored by a 4.x application can be read by a 5.x application. Before upgrading consumers, drain or clear persisted retry, queue, or object-store entries that contain Kafka connector records. If you must retain in-flight messages, move their payload and required Kafka attributes through a version-neutral representation, such as bytes, text, or JSON. Define the rollback decision before writing 5.x serialized state.
+Don't assume that Java-serialized connector output objects stored by a 4.x application can be read by a 5.0 application. Before upgrading consumers, drain or clear persisted retry, queue, or object-store entries that contain Kafka connector records. If you must retain in-flight messages, move their payload and required Kafka attributes through a version-neutral representation, such as bytes, text, or JSON. Define the rollback decision before writing 5.0 serialized state.
+
+=== Migrate Avro Logical-Type Output
+
+When `MuleKafkaAvroDeserializer` consumes Avro `GenericRecord` values, Kafka Connector 5.0 always renders recognized logical types as semantic JSON values. Decimal fields become exact decimal strings, date and time fields become ISO-8601 strings, UUID fields become strings, and duration fields become objects with `months`, `days`, and `millis`. Non-null unions retain their branch wrapper.
+
+Update DataWeave transformations, comparisons, and downstream schemas that expect physical bytes or numeric epoch values. This changes the consumed JSON representation, not the schema stored in Schema Registry.
+
+Remove these JVM system properties, which no longer have any effect:
+
+* `mule.kafka.muleKafkaAvroDeserializer.maxCacheSize`
+* `mule.kafka.muleKafkaAvroDeserializer.maxCacheTTL`
+* `mule.kafka.muleKafkaAvroDeserializer.useLogicalTypeAwareRenderer`
+
+There is no replacement property to restore legacy physical rendering.
+
+Validate existing decimal schemas and data before upgrading. The renderer accepts scales from 0 through 1024, limits the unscaled decimal magnitude to 256 bytes, and enforces the schema's declared precision. A `fixed` decimal is checked using its complete fixed size, including padding; a `bytes` decimal is checked after redundant sign-extension bytes are removed. Exceeding these limits fails deserialization rather than falling back to physical rendering.
 
 == Upgrade Steps
 
-Follow these steps to perform the upgrade to Apache Kafka Connector 5.x:
+Follow these steps to perform the upgrade to Apache Kafka Connector 5.0:
 
-. In Studio, create a Mule project.
-. In the Mule Palette view, click *Search in Exchange*.
-. In Add Modules to Project, type 'Apache Kafka' in the search field.
-. In Available modules, select *Apache Kafka Connector* and then click *Add*.
-. Click *Finish*. +
-Anypoint Studio upgrades the connector automatically.
-. Select the 5.x connector version and verify that the `com.mulesoft.connectors:mule-kafka-connector` dependency uses that version in `pom.xml`, with the `mule-plugin` classifier.
+. Open the existing Mule project in Anypoint Studio.
+. In the Mule Palette view, click *Search in Exchange* and locate *Apache Kafka Connector*.
+. Select the 5.0.0 connector version and add it to the project.
+. Verify that the `com.mulesoft.connectors:mule-kafka-connector` dependency uses version `5.0.0` in `pom.xml`, with the `mule-plugin` classifier.
 . Set the application to run on Mule 4.9.0 or later with Java 17.
 
 
 == Post Upgrade Steps
 
-After you install the latest version of the connector, follow these steps to complete the upgrade:
+After you install the connector, validate the upgrade:
 
 . In Anypoint Studio, verify that there are no errors in the *Problems* or *Console* views.
-. Check the project pom.xml and verify that there are no problems.
-. Test the connection and verify publishing, consuming, partition routing, Avro output, and any enabled correlation ID propagation with the target cluster.
+. Test representative Publish, Bulk Publish, transactional, Consume, and listener paths with the target cluster.
+. Verify payloads, keys, headers, offsets, partition selection, acknowledgment timing, Avro output, and enabled correlation ID propagation.
+. Test application operations with their actual topic, consumer-group, and transactional-ID permissions. A successful connection test does not verify all of these permissions.
 
 == Troubleshooting
 
-If there are problems with caching the parameters and caching the metadata, try restarting Anypoint Studio.
+If Studio displays stale cached parameter or metadata information after updating the dependency, restart Studio and reopen the project. For runtime symptoms, see xref:kafka-connector-troubleshooting.adoc[Troubleshooting Apache Kafka Connector].
 
 === Reverting the Upgrade
 
-If you must revert, restore the backed-up application files and the previous `mule-kafka-connector` dependency version in `pom.xml`. Restore transformations and routing settings changed for 5.x, then verify compatibility with the runtime and Java version used for the reverted application.
+If you must revert, stop affected processing and restore the backed-up app, the previous `mule-kafka-connector` dependency, and compatible configuration. Reconcile any persisted state written by 5.0 before restarting the older app; do not assume that Java-serialized connector objects are compatible in either direction.
+
+Restore transformations and routing settings changed for 5.0, then verify compatibility with the runtime and Java version used for the reverted application. Changing dependencies or null properties does not undo a tombstone, move a record to its former partition, or reverse an offset commit.
 
 
 == See Also
 
+* xref:kafka-connector-reference.adoc[Apache Kafka Connector Reference]
+* xref:kafka-connector-troubleshooting.adoc[Troubleshooting Apache Kafka Connector]
+* xref:release-notes::connector/kafka-connector-release-notes-mule-4.adoc[Apache Kafka Connector Release Notes]
 * xref:connectors::introduction/introduction-to-anypoint-connectors.adoc[Introduction to Anypoint Connectors]
 * https://help.salesforce.com[Salesforce Help]
