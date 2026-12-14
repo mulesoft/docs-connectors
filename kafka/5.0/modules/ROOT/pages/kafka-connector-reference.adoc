@@ -9,7 +9,6 @@ When a *Message Listener* or a *Batch Message Listener* uses the `MANUAL` acknow
 [NOTE]
 Mule server notifications are not supported because the Kafka library used in the connector manages network disruptions internally.
 
-
 [[consumer-config]]
 == Consumer Configuration
 
@@ -70,6 +69,8 @@ Works in the same way as MANUAL, but the commits are asynchronous, which can lea
 ** HOURS
 ** DAYS |  Time unit for the *Default operation timeout* field. This combines with *Operation Timeout* to define the total default timeout for the operations that use this configuration. |  `SECONDS` |
 | Zone ID a| String |  Converts the provided timestamps into `ZonedLocalDateTimes` in the results. The default value is provided by the system. |  |
+| Propagate Correlation ID a| Boolean | Reads the last matching UTF-8 correlation header if nonblank. The connector doesn't fall back to an earlier matching header. | `false` |
+| Correlation ID Header a| String | Kafka header name for inbound correlation ID propagation. | `X-Correlation-ID` |
 | Name a| String | Identifier for this element when other components reference it. | | x
 | Expiration Policy a| <<ExpirationPolicy>> |  Configures the minimum amount of time that a dynamic configuration instance can remain idle before Mule considers it eligible for expiration. |  |
 |===
@@ -1437,6 +1438,12 @@ Configuration for producers for Apache Kafka Connector.
 | Connection types for this configuration. | | x
 | Default topic a| String |  Default topic name to use by the producer operations, overridable at the operation's configuration level. |  `defaultTopicName` |
 | Zone ID a| String | Converts the provided timestamps into `ZonedLocalDateTimes` in the results. The default value is provided by the system. |  |
+| Send Correlation ID a| Enumeration, one of:
+
+** AUTO
+** ALWAYS
+** NEVER | Controls outbound Mule correlation ID propagation for *Publish* and *Bulk Publish*. | `NEVER` |
+| Correlation ID Header a| String | Kafka header name for outbound correlation ID propagation. | `X-Correlation-ID` |
 | Name a| String | Identifier for this element when other components reference it. | | x
 | Expiration Policy a| <<ExpirationPolicy>> |  Configures the minimum amount of time that a dynamic configuration instance can remain idle before Mule considers it eligible for expiration. |  |
 |===
@@ -1458,7 +1465,7 @@ Use an unauthenticated and non-encrypted connection type.
 ** KB
 ** MB
 ** GB |  Unit of measure for the *Batch size* field. |  `KB` |
-| Buffer size a| Number |  Total bytes of memory the producer uses to buffer records waiting to send to the server. If records are sent faster than they are delivered to the server, the producer blocks for `max.block.ms`, after which it throws an exception. This setting generally corresponds to the total memory the producer uses, but is not exact because the memory used by the producer is not all used for buffering. Some additional memory is used for compression (if compression is enabled), as well as for maintaining in-flight requests. The default value in the Apache Kafka documentation is `33554432` (32MB), but this should be capped to align with expected values for Mule instances in CloudHub (v0.1 core). |  `1` |
+| Buffer size a| Number |  Total bytes of memory the producer uses to buffer records waiting to send to the server. If records are sent faster than they are delivered to the server, the producer blocks for `max.block.ms`, after which it throws an exception. This setting generally corresponds to the total memory the producer uses, but is not exact because the memory used by the producer is not all used for buffering. Some additional memory is used for compression (if compression is enabled), as well as for maintaining in-flight requests. The default value in the Apache Kafka documentation is `33554432` (32MB), but this should be capped to align with expected values for Mule instances in CloudHub (v0.1 core). |  `1000` |
 | The buffer memory size unit of measure. a| Enumeration, one of:
 
 ** BYTE
@@ -2665,6 +2672,8 @@ Mule automatically commits the messages upon receipt before triggering the flow.
 * DUPS_OK
 +
 Works in the same way as MANUAL, but the commits are asynchronous, which can lead to duplicate records.  |  |
+| Propagate Correlation ID a| Boolean | Reads the last matching UTF-8 correlation header if nonblank. The connector doesn't fall back to an earlier matching header. | |
+| Correlation ID Header a| String | Kafka header name for inbound correlation ID propagation. | |
 | Amount of parallel consumers. a| Number | Number of parallel consumers. |  `1` |
 | Primary Node Only a| Boolean |  Determines whether to execute this source on only the primary node when running Mule instances in a cluster. |  |
 | Config Ref a| ConfigurationProvider | Name of the configuration to use to execute this component. | | x
@@ -2728,6 +2737,8 @@ Mule automatically commits the messages upon receipt before triggering the flow.
 * DUPS_OK
 +
 Works in the same way as MANUAL, but the commits are asynchronous, which can lead to duplicate records.  |  |
+| Propagate Correlation ID a| Boolean | Reads the last matching UTF-8 correlation header if nonblank. The connector doesn't fall back to an earlier matching header. | |
+| Correlation ID Header a| String | Kafka header name for inbound correlation ID propagation. | |
 | Amount of parallel consumers. a| Number | Number of parallel consumers. |  `1` |
 | Primary Node Only a| Boolean |  Determines whether to execute this source on only the primary node when running Mule instances in a cluster. |  |
 | Config Ref a| ConfigurationProvider | Name of the configuration to use to execute this component. | | x
@@ -2782,10 +2793,13 @@ Commits the offsets associated to a message or batch of messages consumed in a *
 * KAFKA:INVALID_ACK_MODE
 * KAFKA:RETRY_EXHAUSTED
 * KAFKA:ALREADY_COMMITTED
+* KAFKA:COMMIT_FAILED
 * KAFKA:TIMEOUT
 * KAFKA:SESSION_NOT_FOUND
+* KAFKA:NO_POLL_MADE
 * KAFKA:NOT_FOUND
 * KAFKA:CONNECTIVITY
+* KAFKA:UNSUPPORTED_VERSION
 
 
 [[consume]]
@@ -2875,6 +2889,7 @@ Works in the same way as MANUAL, but the commits are asynchronous, which can lea
 * KAFKA:INVALID_INPUT
 * KAFKA:NOT_FOUND
 * KAFKA:CONNECTIVITY
+* KAFKA:UNSUPPORTED_VERSION
 
 [[seek]]
 === Seek
@@ -2939,6 +2954,12 @@ Publishes a bulk of messages to the specified Kafka topic, optionally specifying
 | Name | Type | Description | Default Value | Required
 | Configuration | String | Name of the configuration to use. | | x
 | Messages a| Array of <<KafkaMessage>> |  List of messages to publish. |  `#[payload]` | 
+| Send Correlation ID a| Enumeration, one of:
+
+** AUTO
+** ALWAYS
+** NEVER | Controls outbound Mule correlation ID propagation. `AUTO` follows the Mule event setting. | |
+| Correlation ID Header a| String | Kafka header name for outbound correlation ID propagation. | |
 | Transactional Action a| Enumeration, one of:
 
 ** ALWAYS_JOIN
@@ -2974,6 +2995,7 @@ Publishes a bulk of messages to the specified Kafka topic, optionally specifying
 * KAFKA:AUTHENTICATION_ERROR 
 * KAFKA:INPUT_TOO_LARGE 
 * KAFKA:CONNECTIVITY 
+* KAFKA:UNSUPPORTED_VERSION
 
 
 
@@ -2989,9 +3011,15 @@ Publishes a message to the specified Kafka topic, optionally specifying the part
 | Configuration | String | Name of the configuration to use. | | x
 | Topic a| String |  Topic to publish to. |  |
 | Partition a| Number |  (Optional) Topic partition.  |  |
-| Key a| Binary | (Optional) Key for the published message. If omitted, the connector sends an empty byte array as the Kafka record key by default. To send a null key instead, set `mule.kafka.publish.key.useNull=true` when Mule runtime starts. If this property isn't set, the connector uses the `mule.kafka.publish.useNull` value. |  |
-| Message a| Binary |  (Optional) Message content of the message. |  `#[payload]` |
+| Key a| Any | (Optional) Key for the published message. A Java null key is serialized as a Kafka null by default when the connector uses its default serializers. Set `mule.kafka.publish.key.useNull=false` when Mule runtime starts to serialize a Java null key as an empty byte array. |  |
+| Message a| Any |  (Optional) Message content of the message. |  `#[payload]` |
 | Headers a| Object |  (Optional) Headers for the message. |  |
+| Send Correlation ID a| Enumeration, one of:
+
+** AUTO
+** ALWAYS
+** NEVER | Controls outbound Mule correlation ID propagation. `AUTO` follows the Mule event setting. | |
+| Correlation ID Header a| String | Kafka header name for outbound correlation ID propagation. | |
 | Transactional Action a| Enumeration, one of:
 
 ** ALWAYS_JOIN
@@ -3024,6 +3052,7 @@ Publishes a message to the specified Kafka topic, optionally specifying the part
 * KAFKA:AUTHENTICATION_ERROR
 * KAFKA:INPUT_TOO_LARGE
 * KAFKA:CONNECTIVITY
+* KAFKA:UNSUPPORTED_VERSION
 
 == Object Types
 
@@ -3043,7 +3072,6 @@ Publishes a message to the specified Kafka topic, optionally specifying the part
 * <<Reconnection>>
 * <<Record>>
 * <<RedeliveryPolicyMessageIdentifier>>
-* <<SerByteArray>>
 * <<RedeliveryPolicy>>
 * <<RepeatableFileStoreStream>>
 * <<RepeatableInMemoryStream>>
@@ -3150,7 +3178,7 @@ Represents the attributes of a Kafka message.
 |===
 | Field | Type | Description | Default Value | Required
 | Headers a| Object | Headers of the Kafka message, represented as a map in which the key is a string and the value is an InputStream. |  | 
-| Key a| Binary | Key of the Kafka message, represented as an InputStream. When used as input to *Bulk Publish*, if you don't set a key, the connector sends an empty byte array as the Kafka record key by default. To send a null key instead, set `mule.kafka.publish.key.useNull=true` when Mule runtime starts. If this property isn't set, the connector uses the `mule.kafka.publish.useNull` value. |  |
+| Key a| Binary | Key of the Kafka message, represented as an InputStream. When used as input to *Bulk Publish*, a Java null key is serialized as a Kafka null by default when the connector uses its default serializers. Set `mule.kafka.publish.key.useNull=false` when Mule runtime starts to serialize a Java null key as an empty byte array. |  |
 | Partition a| Number | Partition of the topic where the Kafka message is sent. |  | 
 | Topic a| String | Topic to which the Kafka message belongs to. |  | 
 |===
@@ -3180,6 +3208,7 @@ Attributes of the Kafka record.
 |===
 | Field | Type | Description | Default Value | Required
 | Consumer Commit Key a| String | Consumer commit key. |  |
+| Correlation ID a| String | Correlation ID from the configured Kafka header. | |
 | Creation Timestamp a| DateTime | Timestamp of record creation. |  |
 | Headers a| Object | Map of HTTP headers in the message. |  |
 | Key a| Binary | Keys of the record. |  |
@@ -3278,16 +3307,6 @@ Type for records.
 | Field | Type | Description | Default Value | Required
 | Attributes a| <<KafkaRecordAttributes>> | Kafka record attributes. |  |
 | Payload a| Binary | Payload for the record. |  |
-| Ser Byte Array a| <<SerByteArray>> | |  |
-|===
-
-[[SerByteArray]]
-=== Ser Byte Array
-
-[%header,cols="20s,25a,30a,15a,10a"]
-|===
-| Field | Type | Description | Default Value | Required
-| Input Stream a| Binary | |  |
 |===
 
 [[RedeliveryPolicy]]
