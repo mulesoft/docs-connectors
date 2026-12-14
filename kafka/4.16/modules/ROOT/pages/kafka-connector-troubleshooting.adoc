@@ -1,0 +1,184 @@
+= Troubleshooting Apache Kafka Connector 4.16
+
+To troubleshoot Anypoint Connector for Apache Kafka (Apache Kafka Connector), become familiar with the information about interpreting commonly thrown exception messages.
+
+include::connectors::partial$ssl-logs.adoc[]
+
+include::connectors::partial$verbose-exception-logs.adoc[]
+
+include::connectors::partial$verbose-logs-com.adoc[]
+
+== Enable FIPS Mode
+
+Enable FIPS mode by setting the `com.mulesoft.connectors.allow-registration-of-sasl-security-provider-in-fips=true` flag to true. This adds the `com.sun.security.sasl.Provider` security provider in the FIPS environment.
+
+[[failed-to-load-ssl-keystore]]
+== Failed to Load SSL Keystore
+
+When the Kafka Connector configurations fail to load the required truststore files from the classpath, you receive the following error:
+
+[source,text,linenums]
+----
+org.mule.runtime.api.connection.ConnectionException: Failed to load SSL keystore
+----
+
+The Kafka Connector configurations bundled with a dependency fail to establish connections even when the required truststore files are available in the classpath.
+
+To resolve this error:
+
+Add the required truststore files to the main application that uses the Kafka Connector configurations.
+
+== Troubleshooting clientDNSLookUp Property
+
+Since Kafka Connector version 3.0.0, the default value for the *DNS Lookup* field was removed to keep the connector backwards compatible. Kafka Connector keeps the same values as the previous version, but now each value corresponds to the following properties:
+
+[%header%autowidth.spread]
+|===
+|Value |Property
+| DEFAULT | use_all_dns_ips
+| USE_ALL_DNS_IPS | use_all_dns_ips
+| RESOLVE_CANONICAL_BOOTSTRAP_SERVERS_ONLY | resolve_canonical_bootstrap_servers_only
+|===
+
+[[publishing-null-values]]
+== Troubleshooting Publishing Null Values and Keys
+
+When the *Publish* operation receives null as input, the operation publishes an empty byte array by default. This behavior also applies to the record key when you don't set *Key*.
+
+The `mule.kafka.publish.useNull` boolean system property continues to control how the connector serializes null message values. In version 4.16.0, use the new `mule.kafka.publish.key.useNull` boolean system property to configure null record keys independently. Both properties apply to the default serializers used by *Publish* and *Bulk Publish*, including transactional producers.
+
+[%header%autowidth.spread]
+|===
+|Property |When set to `true` |When set to `false` or unset
+|`mule.kafka.publish.useNull` |A null message value is published as a Kafka null. It also controls null keys when `mule.kafka.publish.key.useNull` is unset. |A null message value is published as an empty byte array. It also controls null keys when `mule.kafka.publish.key.useNull` is unset.
+|`mule.kafka.publish.key.useNull` |A null or unset *Key* is sent as a Kafka null, independently of the null-value setting. |A null or unset *Key* is sent as an empty byte array, independently of the null-value setting.
+|===
+
+For example, to send null keys as Kafka nulls while retaining empty-byte serialization for null values, start Mule runtime with:
+
+[source,text]
+----
+-Dmule.kafka.publish.key.useNull=true
+-Dmule.kafka.publish.useNull=false
+----
+
+To retain the behavior of previous releases, do not configure `mule.kafka.publish.key.useNull`. The connector then uses the existing `mule.kafka.publish.useNull` value for both keys and values.
+
+Configure either property before the default serializer initializes, such as before the Mule application starts. The serializers cache the system-property values at initialization, so changing or clearing a property after application deployment does not change the behavior of an already initialized connector. Restart the affected application after changing either property.
+
+An explicitly supplied empty key remains an empty byte array. These system properties affect only Java null keys and values. Custom Kafka key or value serializers control their own null-handling behavior.
+
+For further information on how to configure properties, refer to the xref:mule-runtime::mule-app-properties-system.adoc[Use system properties] documentation.
+
+== Distribute Messages Published Without a Key
+
+If messages published without a key all land on one partition and the key appears empty, the connector is sending an empty byte array as the Kafka record key. Kafka hashes this non-null key like any other key, so every message with the empty key is routed to the same partition.
+
+To distribute messages across partitions, use one of these approaches:
+
+* Set a meaningful *Key*, such as a business key or correlation ID. This preserves ordering for messages that share the same key.
+* Configure the producer *Partitioner* as `UNIFORM_STICKY` or `ROUND_ROBIN`. Use `ROUND_ROBIN` when strict per-message rotation is required. Alternatively, keep the *Partitioner* as `NONE` and set the additional property `partitioner.ignore.keys=true`. All of these options ignore message keys for the producer configuration, so they don't preserve per-key ordering.
+* Set `-Dmule.kafka.publish.key.useNull=true` when Mule runtime starts. This sends an unset *Key* as a Kafka null without changing null message-value serialization. The selected Kafka partitioner then determines how records with null keys are distributed.
+
+If `mule.kafka.publish.key.useNull` is unset, the legacy `mule.kafka.publish.useNull` property continues to control both null keys and values. Setting `-Dmule.kafka.publish.useNull=true` sends null keys and values as Kafka nulls, so a null message payload creates a tombstone on compacted topics.
+
+Setting the *Partitioner* to `NONE` without `partitioner.ignore.keys=true` doesn't change the behavior for an unset *Key*.
+
+== Understand Commonly Thrown Exceptions
+
+Here is a list of commonly thrown exception messages and how to interpret them:
+
+* KAFKA:ALREADY_COMMITTED
+
+ A commit fails because the commit is already performed.
+
+* KAFKA:AUTHENTICATION_ERROR(SECURITY)
+
+ An authentication error is thrown.
+
+* KAFKA:AUTHORIZATION_ERROR(CLIENT_SECURITY)
+
+ An authorization error occurred due to the client configuration or permissions.
+
+* KAFKA:COMMIT_FAILED
+
+ A commit fails with an unrecoverable error.
+
+* KAFKA:CONNECTIVITY
+
+ Either a connection could not be established or there is a connectivity error.
+
+* KAFKA:ILLEGAL_STATE
+
+ The consumer is not subscribed to any topics, and no manually assigned partitions are set to consume from.
+
+* KAFKA:INPUT_TOO_LARGE
+
+ The input is too large for the broker.
+
+* KAFKA:INVALID_ACK_MODE
+
+ An acknowledgement (ACK) or negative acknowledgement (NACK) operation is run over a consumer that is not in `MANUAL` mode.
+
+* KAFKA:INVALID_CONFIGURATION
+
+ An invalid configuration value is set for the consumer or the producer.
+
+* KAFKA:INVALID_CONNECTION
+
+ The referenced connection is invalid.
+
+* KAFKA:INVALID_INPUT
+
+ The parameters set for the operation are incorrect.
+
+* KAFKA:INVALID_OFFSET
+
+ The partition number set for the operation is less than `0`, is above the number of partitions, or is an invalid value.
+
+* KAFKA:INVALID_TOPIC
+
+ The topic selected for the operation is invalid, and there is no automatic generation of said topic. This might also imply an invalid character in the topic name.
+
+* KAFKA:INVALID_TOPIC_PARTITION
+
+ The topic partition combination selected for the operation is invalid, and there is no automatic generation of topics. This might also imply an invalid character in the topic name, or a non-existing partition.
+
+* KAFKA:NO_POLL_MADE
+
+ No poll was made.
+
+* KAFKA:NOT_FOUND
+
+ For consume operations, the poll does not bring any records for the configured timeouts.
+
+* KAFKA:OUT_OF_RANGE
+
+ There is no reset policy defined, and the offsets for these partitions are either larger or smaller than the range of offsets the server has for the given partition.
+
+* KAFKA:PREVIOUS_ASSIGNATION
+
+ subscribe() is called previously with topics or pattern without a subsequent call to unsubscribe().
+
+* KAFKA:PRODUCER_FENCED
+
+ Another producer with the same `transactional.id` is active.
+
+* KAFKA:RETRY_EXHAUSTED
+
+ The maximum number of retries for the operation is reached.
+
+* KAFKA:SESSION_NOT_FOUND
+
+ No associated session is found when executing an operation.
+
+* KAFKA:TIMEOUT
+
+ A specific request takes longer than the configuration timeout values.
+
+== See Also
+
+* xref:connectors::introduction/introduction-to-anypoint-connectors.adoc[Introduction to Anypoint Connectors]
+* xref:kafka-connector-reference.adoc[Apache Kafka Connector Reference]
+* https://help.salesforce.com[Salesforce Help]
+include::release-notes::partial$release-notes/rn-known-issues.adoc[tag=knownIssuesSeeAlsoLink]
