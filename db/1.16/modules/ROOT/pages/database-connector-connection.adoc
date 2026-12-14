@@ -450,7 +450,9 @@ In the XML editor, the `<db:pooling-profile>` and `testConnectionOnCheckout="fal
 [[connection-pooling]]
 === Configure Connection Pooling for the IBM i JT400 Driver
 
-Use this guidance when you connect to IBM i (AS/400) with the IBM Toolbox for Java JDBC driver (JT400). A *Generic Connection* pools connections with C3P0. The Toolbox driver also pools connections when you use a managed data source. If both pools are active, IBM i opens more `QZDASOINIT` jobs than *Max pool size* allows. Those jobs stay in `TIMW` until each pool releases its connections.
+Use this guidance when you connect to IBM i (AS/400) with the IBM Toolbox for Java JDBC driver (JT400). A *Generic Connection* pools connections with C3P0 when you set a pooling profile. A *Data Source Reference Connection* uses the data source you supply and bypasses the connector's C3P0 factory. The Toolbox driver also pools connections when you use a managed data source. If the connector pool and the driver pool are both active, IBM i can open more `QZDASOINIT` jobs than *Max pool size* allows. Those jobs stay in `TIMW` until each pool releases its connections.
+
+An elevated `QZDASOINIT` count alone doesn't establish that both pools are active. If the number of `QZDASOINIT` jobs grows, first attribute the active connections to the Mule app. Check whether the app uses multiple pools or whether its configured pool retains idle connections.
 
 Use the Database Connector pool only:
 
@@ -462,7 +464,7 @@ Tune the C3P0 pool so unused and aging connections close, and so the pool valida
 
 * *Max idle time* is the number of seconds an unused connection can stay in the pool. The default `0` keeps idle connections, and their `QZDASOINIT` jobs, until the app stops. Set a timeout that matches how long idle IBM i jobs should remain, for example `300`.
 * Leave *Test connection on checkout* selected (`true`). The pool runs a validation query each time it checks out a connection, and replaces the connection if IBM i has ended the `QZDASOINIT` job.
-* *Prepared statement cache size* defaults to `5`. Set it to `0` when stored procedures use `QTEMP` or other connection-scoped temporary objects. See <<jt400-qtemp>>.
+* *Prepared statement cache size* defaults to `5`. Leave that default unless a procedure that uses `QTEMP` returns stale output parameters. See <<jt400-qtemp>>.
 
 *Max connection age* and the validation query aren't connector fields. Add them as *Additional properties*. These properties don't override fields you already set on the pooling profile.
 
@@ -481,9 +483,12 @@ Tune the C3P0 pool so unused and aging connections close, and so the pool valida
 . Click *Configure* and add the JT400 JDBC driver. For driver visibility, see xref:database-connector-driver-configuration.adoc[Configure Driver Visibility using Mule Maven Plugin].
 . Set *Driver class name* to `com.ibm.as400.access.AS400JDBCDriver`.
 . Set *URL* to the IBM i host, for example `jdbc:as400://host;prompt=false`.
+. Set *User* to `${ibmi.user}` and *Password* to `${secure::ibmi.password}`.
++
+With `prompt=false`, the driver doesn't prompt for a sign-on. A remote JT400 connection needs these credentials from the app. Replacing `host` alone leaves the connection unable to sign in.
 . On the *Advanced* tab, for *Pooling profile* select *Edit inline*.
 . Set *Max idle time* to `300` and leave *Test connection on checkout* selected.
-. Set *Prepared statement cache size* to `0` if stored procedures use `QTEMP`. Otherwise leave the default.
+. Leave *Prepared statement cache size* at the default of `5`. Change it only when you retest the stale-output case in <<jt400-qtemp>>.
 . Under *Additional properties*, add key `maxConnectionAge` with value `1800`, and key `preferredTestQuery` with value `SELECT 1 FROM SYSIBM.SYSDUMMY1`.
 
 In the XML editor, the configuration looks like this:
@@ -492,11 +497,12 @@ In the XML editor, the configuration looks like this:
 ----
 <db:config name="Database_Config">
     <db:generic-connection driverClassName="com.ibm.as400.access.AS400JDBCDriver"
-                           url="jdbc:as400://host;prompt=false">
+                           url="jdbc:as400://host;prompt=false"
+                           user="${ibmi.user}"
+                           password="${secure::ibmi.password}">
         <db:pooling-profile maxPoolSize="10"
                             maxIdleTime="300"
-                            testConnectionOnCheckout="true"
-                            preparedStatementCacheSize="0">
+                            testConnectionOnCheckout="true">
             <db:additional-properties>
                 <db:additional-property key="maxConnectionAge" value="1800"/>
                 <db:additional-property key="preferredTestQuery" value="SELECT 1 FROM SYSIBM.SYSDUMMY1"/>
@@ -506,16 +512,21 @@ In the XML editor, the configuration looks like this:
 </db:config>
 ----
 
-Replace `host` with your IBM i host name. `preparedStatementCacheSize="0"` applies when stored procedures use connection-scoped temporary objects. For other workloads, omit that attribute to keep the default cache size of `5`.
+Replace `host` with your IBM i host name. `user` and `password` supply the IBM i credentials that `prompt=false` no longer prompts for.
 
 [[jt400-qtemp]]
 ==== Stored Procedures That Use QTEMP
 
 On IBM i, the `QTEMP` library belongs to the server job. Each pooled JT400 connection keeps the same `QZDASOINIT` job, so objects in `QTEMP` stay until that connection closes.
 
-C3P0 caches callable statements on the connection when *Prepared statement cache size* is greater than `0`. A stored procedure that reads or writes connection-scoped temporary objects, including objects in `QTEMP`, can then return output parameters from an earlier execution.
+C3P0 caches callable statements on the connection when *Prepared statement cache size* is greater than `0`.
 
-Set *Prepared statement cache size* to `0` for those procedures. The connector prepares the statement on every call, which avoids stale output parameters. The pooled connection still reuses the same server job. Clear `QTEMP` in the procedure when each call must start with an empty library.
+If a procedure that uses `QTEMP` returns stale output parameters, try setting *Prepared statement cache size* to `0` and retest. With *Max statements* left at its default of `0`, that setting disables C3P0's callable statement cache. The pooled connection and the job-scoped `QTEMP` objects can still be reused, so disabling the cache doesn't guarantee fresh output. If each call requires fresh temporary state, have the procedure reset the `QTEMP` objects it uses.
+
+[source,xml,linenums]
+----
+<db:pooling-profile preparedStatementCacheSize="0"/>
+----
 
 == Configure an Oracle Connection with TNS Names
 
