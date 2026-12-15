@@ -36,6 +36,36 @@ Before you perform the upgrade, create a backup of your app, configuration, offs
 
 Don't assume that Java-serialized connector output objects stored by a 4.x application can be read by a 5.0 application. Before upgrading consumers, drain or clear persisted retry, queue, or object-store entries that contain Kafka connector records. If you must retain in-flight messages, move their payload and required Kafka attributes through a version-neutral representation, such as bytes, text, or JSON. Define the rollback decision before writing 5.0 serialized state.
 
+=== Review Null Key and Value Serialization
+
+With the default producer serializers, Java `null` keys and values are serialized as Kafka null in 5.0. In Connector 4.x, the default was an empty byte array unless null serialization was explicitly enabled. This behavior applies to *Publish* and *Bulk Publish*, including standard and transactional producers. An explicitly empty stream still produces an empty byte array. Custom serializers control their own null behavior, and these properties don't control header serialization.
+
+[WARNING]
+====
+Kafka null and an empty byte array are different wire values. On a compacted topic, a null value with a valid key is a tombstone. Kafka rejects null keys on compacted topics. On other topics, a null key can select a different partition from an empty key.
+====
+
+[%header,cols="50a,15a,35a"]
+|===
+|JVM system property |Default |Purpose
+|`mule.kafka.publish.key.useNull` |`true` |Serialize a Java null key as Kafka null. Set to `false` to send empty bytes instead.
+|`mule.kafka.publish.value.useNull` |`true` |Serialize a Java null value as Kafka null. Set to `false` to send empty bytes instead.
+|===
+
+To retain empty-byte behavior for both roles, configure these JVM arguments before starting Mule:
+
+[source,text]
+----
+-Dmule.kafka.publish.key.useNull=false
+-Dmule.kafka.publish.value.useNull=false
+----
+
+The properties are independent JVM system properties, not per-operation or per-producer settings. Each policy is cached once per classloader when its corresponding default serializer initializes. Update the deployment's JVM properties and restart affected Mule runtime instances. Each property accepts `true` or `false`, ignoring case. An explicitly configured invalid, empty, or whitespace-padded value resolves to `false` and logs a warning. The legacy `mule.kafka.publish.useNull` property is not supported in 5.0 and has no effect.
+
+==== Do Not Infer Wire Null from an Empty Consumed Stream
+
+The default consumer `InputStreamDeserializer` converts both Kafka null and an empty byte array to an empty stream. An empty consumed payload or key alone doesn't prove which wire value was published. Validate tombstone behavior at the Kafka record level, and review a custom deserializer separately if the application requires that distinction.
+
 === Migrate Avro Logical-Type Output
 
 When `MuleKafkaAvroDeserializer` consumes Avro `GenericRecord` values, Kafka Connector 5.0 always renders recognized logical types as semantic JSON values. Decimal fields become exact decimal strings, date and time fields become ISO-8601 strings, UUID fields become strings, and duration fields become objects with `months`, `days`, and `millis`. Non-null unions retain their branch wrapper.
@@ -51,6 +81,63 @@ Remove these JVM system properties, which no longer have any effect:
 There is no replacement property to restore legacy physical rendering.
 
 Validate existing decimal schemas and data before upgrading. The renderer accepts scales from 0 through 1024, limits the unscaled decimal magnitude to 256 bytes, and enforces the schema's declared precision. A `fixed` decimal is checked using its complete fixed size, including padding; a `bytes` decimal is checked after redundant sign-extension bytes are removed. Exceeding these limits fails deserialization rather than falling back to physical rendering.
+
+=== Review Bulk Publish and Producer Partition Selection
+
+`KafkaMessageAttributes.partition` changes from primitive `int` to nullable `Integer`. In 4.x, an omitted Bulk Publish partition became `0`. In 5.0, omission or `null` delegates selection to the configured Kafka partitioner. An explicit `partition: 0` still selects partition 0. Java code using the constructor, getter, or setter must account for the `Integer` signature and possible null values.
+
+[%header,cols="25a,75a"]
+|===
+|Option |Connector 5.0 behavior when a partition isn't specified
+|`DEFAULT` or `NONE` |Leaves `partitioner.class` unset and uses Kafka's built-in partitioner. For records without a key, the default behavior is adaptive sticky partitioning.
+|`ROUND_ROBIN` |Uses Kafka's `RoundRobinPartitioner`, selecting partitions independently of message keys.
+|`UNIFORM_STICKY` |Uses Kafka's built-in partitioner with adaptive partitioning disabled. This setting alone doesn't disable key-based selection.
+|===
+
+An explicitly supplied partition takes precedence. Additional Kafka properties can override connector-configured properties. If you configure `partitioner.ignore.keys=true`, review the effect on per-key ordering. Kafka 4 removes the `DefaultPartitioner` and `UniformStickyPartitioner` classes, so replace explicit references to those classes in additional properties and review custom Kafka extensions against client 4.4.0. The connector continues to explicitly default linger time to zero; upgrading doesn't automatically adopt Kafka 4's 5 ms `linger.ms` default.
+
+=== Adapt Java Code to Immutable Output Models
+
+`KafkaRecordAttributes`, `ConsumerContext`, `Record`, and `KafkaMessageMetadata` are constructor-initialized, getter-only output models. Their public setters are removed. The three-argument `Record` constructor that accepted `SerByteArray`, and `getSerByteArray()` and `setSerByteArray()`, are also removed. Bulk Publish input models, `KafkaMessage` and `KafkaMessageAttributes`, retain setters.
+
+Payload and key getters return a new stream over stored bytes for each call. Header maps are unmodifiable snapshots, and modifying a returned header byte array doesn't modify the stored output. Equality and hash codes for payload, key, and header bytes are content-based rather than stream or array identity-based. The `Record(InputStream, KafkaRecordAttributes)` constructor now reads the payload stream completely and stores its bytes immediately; account for memory use and handle an I/O failure during construction.
+
+=== Enable Correlation Propagation Only When Needed
+
+Automatic propagation is disabled by default. The producer configuration's `sendCorrelationId` defaults to `NEVER`; consumer `propagateCorrelationId` defaults to `false`. Both sides default `correlationIdHeader` to `X-Correlation-ID`. *Publish* and *Bulk Publish* can override producer settings. *Message Listener* and *Batch Message Listener* can override consumer settings, while *Consume* uses its consumer configuration.
+
+[%header,cols="25a,75a"]
+|===
+|Outbound strategy |Behavior
+|`NEVER` |Preserves caller-supplied headers without automatically inserting a correlation ID.
+|`AUTO` |Sends correlation only when outbound correlation is enabled for the Mule event; otherwise preserves supplied headers.
+|`ALWAYS` |Sends correlation independently of the Mule event's outbound-correlation flag.
+|===
+
+When a strategy sends correlation, it replaces only the configured header. A nonblank explicit header value is UTF-8 decoded and trimmed; an absent or blank value falls back to the Mule event correlation ID. With incoming propagation enabled, the connector reads the last raw Kafka header matching the configured, case-sensitive name. A missing, null, empty, or blank final value produces no correlation ID; it doesn't fall back to an earlier duplicate.
+
+=== Review Connection Validation and Error Handlers
+
+Pre-connection validation uses a Kafka Admin client to describe the cluster instead of listing topics with a temporary consumer. A cluster-description authorization denial is accepted, with a warning, as evidence that the endpoint is reachable and the client authenticated. Successful validation doesn't establish permission to publish, consume, commit, or use a transactional ID.
+
+`mule.kafka.connection.validation.disable` defaults to `false`. Set it to `true` only when preliminary validation is unsuitable after investigating the failure. It bypasses preliminary Admin validation, not Kafka connections, TLS requirements, authentication, authorization, or protocol compatibility.
+
+`KAFKA:UNSUPPORTED_VERSION` is a child of `KAFKA:INVALID_CONFIGURATION`, not a connectivity error. It identifies an API or protocol version unsupported by the configured endpoint; the error alone doesn't identify an exact broker version. `KAFKA:NO_POLL_MADE` applies when *Commit* has no in-flight records to commit. Review error handlers that previously handled this condition as `MULE:UNKNOWN`.
+
+=== Review Acknowledgement Timing
+
+The consumer configuration defaults to `AUTO`, but the *Consume* operation has its own default, `IMMEDIATE`. *Consume* runs inside the caller's existing flow and doesn't start a listener flow.
+
+[%header,cols="20a,80a"]
+|===
+|Consume mode |Commit behavior
+|`IMMEDIATE` |Polls one record and commits synchronously before returning payload and attributes. A downstream flow error occurs after the commit and doesn't cause that record to be redelivered because of the error.
+|`AUTO` |Commits when the calling flow finishes successfully.
+|`MANUAL` |Returns `attributes.consumerCommitKey` for an explicit *Commit* in the calling flow.
+|`DUPS_OK` |Starts an asynchronous commit after polling, before returning to downstream processing. It doesn't wait for downstream flow success and can result in duplicates.
+|===
+
+In MANUAL listener mode, a flow that completes successfully without a successful *Commit* emits one warning per listener instance per start, including when an error handler completes with On Error Continue. The listener continues polling and offsets remain uncommitted. This diagnostic doesn't acknowledge records, suspend the listener, or introduce a new redelivery policy.
 
 == Upgrade Steps
 

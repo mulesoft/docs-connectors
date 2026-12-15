@@ -4,13 +4,24 @@ To troubleshoot Anypoint Connector for Apache Kafka (Apache Kafka Connector), be
 
 include::connectors::partial$ssl-logs.adoc[]
 
-include::connectors::partial$verbose-exception-logs.adoc[]
+== Enable Verbose Exception Logging
+
+To display a complete exception stack trace, add the following JVM argument in the app's runtime configuration before starting it:
+
+[source,text]
+----
+-Dmule.verbose.exceptions=true
+----
+
+In Studio, open *Run > Run Configurations* and add the argument under *Arguments > VM arguments*. Remove it after troubleshooting. Do not add obsolete `PermSize` or `MaxPermSize` JVM options when enabling exception logging.
 
 include::connectors::partial$verbose-logs-com.adoc[]
 
 == Diagnose SASL Provider Registration in a FIPS Environment
 
-The `com.mulesoft.connectors.allow-registration-of-sasl-security-provider-in-fips=true` system property allows the connector to attempt registration of `com.sun.security.sasl.Provider` in a FIPS environment. It doesn't enable Mule FIPS mode, certify the deployment, or replace correctly configured TLS and security providers. Enable it only when the deployment's security requirements permit that provider.
+The `com.mulesoft.connectors.allow-registration-of-sasl-security-provider-in-fips=true` system property allows the connector to attempt registration of `com.sun.security.sasl.Provider` in a FIPS environment. It doesn't enable Mule FIPS mode, certify the deployment, or replace correctly configured TLS and security providers. Enable it only when the deployment's security requirements permit that provider. Successful registration makes the provider available to other apps in the same JVM.
+
+The connector rejects insecure truststore mode in a FIPS environment. Don't disable certificate validation as a workaround for a certificate or provider error.
 
 [[failed-to-load-ssl-keystore]]
 == Failed to Load SSL Keystore
@@ -26,7 +37,7 @@ The Kafka Connector configurations bundled with a dependency fail to establish c
 
 To resolve this error:
 
-Add the required truststore files to the main application that uses the Kafka Connector configurations.
+Add the required truststore files to the main application that uses the Kafka Connector configurations. Also verify the store type, password, certificate chain, and file accessibility in the deployed environment. Use SSL logging to distinguish resource-loading failures from TLS handshake failures.
 
 == Review DNS Lookup Configuration
 
@@ -46,7 +57,7 @@ The producer and consumer connection parameters default *DNS Lookups* to `USE_AL
 
 Kafka Connector 5.0 validates preliminary connectivity with a Kafka Admin client that describes the cluster. It doesn't use a temporary consumer to list topics. If cluster-description authorization is denied, the connector logs a warning and accepts preliminary validation because the broker was reached and the client authenticated. This doesn't confirm topic, consumer-group, or transactional-ID permissions.
 
-When Test Connection succeeds but the application fails, check the principal, security protocol, endpoint, and the permissions required by the failing operation. The `mule.kafka.connection.validation.disable` property defaults to `false`; setting it to `true` bypasses preliminary validation only, not Kafka connections, TLS requirements, authentication, authorization, or protocol compatibility.
+When Test Connection succeeds but the application fails, check the principal, security protocol, endpoint, and the permissions required by the failing operation. The validation client uses a copy of the connection properties, excludes producer- and consumer-specific properties, and doesn't inherit the configured producer retry count. The `mule.kafka.connection.validation.disable` property defaults to `false`; setting it to `true` bypasses preliminary validation only, not Kafka connections, TLS requirements, authentication, authorization, or protocol compatibility.
 
 == Resolve Unsupported API or Protocol Versions
 
@@ -76,9 +87,11 @@ For example, to retain empty-byte serialization for Java null keys and values, s
 -Dmule.kafka.publish.value.useNull=false
 ----
 
-Configure either property before the default serializer initializes, such as before the Mule application starts. The serializers cache the system-property values at initialization, so changing or clearing a property after application deployment does not change the behavior of an already initialized connector. Restart the affected application after changing either property.
+Configure either property before the default serializer initializes, such as before the Mule application starts. The serializers cache the system-property values once per classloader at initialization, so changing or clearing a property after application deployment does not change the behavior of an already initialized connector. Restart the affected application after changing either property and review other affected apps in a shared JVM.
 
-An explicitly supplied empty key remains an empty byte array. These system properties affect only Java null keys and values. Custom Kafka key or value serializers control their own null-handling behavior.
+An explicitly supplied empty key remains an empty byte array. These system properties affect only Java null keys and values. Custom Kafka key or value serializers control their own null-handling behavior. Only case-insensitive `true` and `false` are accepted. An explicitly configured invalid, empty, or whitespace-padded value resolves to `false` and logs a warning.
+
+If an empty payload appears after consumption, don't conclude that the producer sent empty bytes. The default consumer `InputStreamDeserializer` converts both Kafka null and empty bytes into an empty stream. Check the wire record or use an appropriate custom deserializer when the application must distinguish them.
 
 For further information on how to configure properties, refer to the xref:mule-runtime::mule-app-properties-system.adoc[Use system properties] documentation.
 
@@ -100,7 +113,7 @@ Replace explicit `DefaultPartitioner` and `UniformStickyPartitioner` class refer
 
 Kafka Connector 5.0 uses semantic logical-type rendering for consumed Avro `GenericRecord` values. Decimal fields are exact strings, date and time fields are ISO-8601 strings, UUIDs are strings, and durations are objects with `months`, `days`, and `millis`. Non-null unions retain their branch wrapper. Update transformations that expect physical bytes or epoch numbers.
 
-The legacy Avro renderer and writer cache are removed. Remove `mule.kafka.muleKafkaAvroDeserializer.maxCacheSize`, `mule.kafka.muleKafkaAvroDeserializer.maxCacheTTL`, and `mule.kafka.muleKafkaAvroDeserializer.useLogicalTypeAwareRenderer` from deployment configuration. None restores legacy physical rendering in 5.0.
+The legacy Avro renderer and writer cache are removed. Remove `mule.kafka.muleKafkaAvroDeserializer.maxCacheSize`, `mule.kafka.muleKafkaAvroDeserializer.maxCacheTTL`, and `mule.kafka.muleKafkaAvroDeserializer.useLogicalTypeAwareRenderer` from deployment configuration. None restores legacy physical rendering in 5.0. If a decimal fails before reaching DataWeave, inspect the deserialization cause for unsupported scale, byte length, or precision. The renderer accepts scales from 0 through 1024 and limits the unscaled magnitude to 256 bytes. A `fixed` decimal checks the complete fixed size, including padding; a `bytes` decimal removes redundant sign-extension bytes before applying that limit.
 
 == Diagnose Missing or Unexpected Correlation IDs
 
@@ -110,11 +123,28 @@ Automatic outbound propagation defaults to `sendCorrelationId=NEVER`; inbound pr
 * *Batch Message Listener* exposes `record.attributes.correlationId` for each payload record but keeps the batch event ID.
 * *Consume* exposes `attributes.correlationId` but keeps the calling event ID.
 
+For outgoing records, `ALWAYS` sends correlation and `AUTO` sends it only when outbound correlation is enabled for the Mule event. When sending, the connector replaces only the configured header using its nonblank UTF-8 value after trimming, or the event correlation ID if that value is absent or blank. A null or blank header name is invalid when propagation is enabled.
+
 == Diagnose Commits and Redelivery
 
 The consumer configuration defaults to `AUTO`, but *Consume* defaults independently to `IMMEDIATE`. `IMMEDIATE` commits before *Consume* returns payload and attributes to the calling flow. `AUTO` commits when that flow finishes successfully. `MANUAL` requires *Commit* with `attributes.consumerCommitKey`, and `DUPS_OK` starts an asynchronous commit after polling.
 
 In MANUAL *Message Listener* and *Batch Message Listener* flows, a successful completion without a successful *Commit* logs a warning at most once per listener instance per start. The listener continues polling, offsets remain uncommitted, and records can be redelivered. The warning doesn't throw an error, commit records, or change redelivery policy.
+
+To suppress this warning when a missing commit is intentional, add the following logger to the app's `log4j2.xml` `<Loggers>` element. Suppressing the log doesn't acknowledge records or prevent duplicate processing.
+
+[source,xml]
+----
+<Logger name="com.mulesoft.connectors.kafka.diagnostics.MissingManualCommit" level="OFF"/>
+----
+
+== Diagnose Persisted Record and Output-Model Failures
+
+Kafka Connector 5.0 removes setters from `KafkaRecordAttributes`, `ConsumerContext`, `Record`, and `KafkaMessageMetadata`, and removes public `SerByteArray` access from `Record`. Java code that uses removed methods or constructors must be updated and recompiled.
+
+Payload and key getters return fresh streams over stored bytes. Header maps are unmodifiable copies, and mutating returned header bytes doesn't change stored attributes. If Java code constructing a `Record` blocks, uses more memory, or reports `IllegalArgumentException: Failed to read record payload`, inspect the supplied stream and original I/O cause. `Record(InputStream, KafkaRecordAttributes)` now consumes and materializes the stream immediately.
+
+If deployment or replay fails while reading persisted state, inspect the serialized object's version and origin. Connector 4 Java `Record` objects aren't supported for deserialization in 5.0. Drain affected entries with the earlier app version, or migrate them through a version-neutral payload and explicit attributes before upgrading. Don't clear an entire object store as a generic workaround.
 
 == Understand Commonly Thrown Exceptions
 
@@ -206,7 +236,15 @@ Here is a list of commonly thrown exception messages and how to interpret them:
 
 * KAFKA:TIMEOUT
 
- A specific request takes longer than the configuration timeout values.
+  A specific request takes longer than the configuration timeout values.
+
+* KAFKA:UNSUPPORTED_VERSION
+
+  The endpoint doesn't support a requested API or protocol version. This error is a child of `KAFKA:INVALID_CONFIGURATION`.
+
+* KAFKA:DESERIALIZATION_ERROR
+
+  Avro deserialization failed. Check the writer schema, payload, and Schema Registry settings.
 
 == See Also
 
