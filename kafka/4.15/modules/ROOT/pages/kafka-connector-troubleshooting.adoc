@@ -45,12 +45,26 @@ Since Kafka Connector version 3.0.0, the default value for the *DNS Lookup* fiel
 
 When the *Publish* operation receives null as input, the operation publishes an empty byte array.
 
+This behavior also applies to the record key. When you don't set *Key*, the connector sends an empty byte array as the Kafka record key by default.
+
 To avoid this issue, the connector enables you to set the `mule.kafka.publish.useNull` boolean system property.
 
-* When set to `true`, the connector publishes a message with null as a value.
-* When set to `false` or not set at all, the connector publishes a message with an empty byte array value.
+* When set to `true`, the connector publishes null message values and sends null record keys when *Key* isn't set.
+* When set to `false` or if it isn't set at all, the connector publishes an empty byte array for a null message value and for an unset *Key*.
 
 For further information on how to configure properties, refer to the xref:mule-runtime::mule-app-properties-system.adoc[Use system properties]
+
+== Distribute Messages Published Without a Key
+
+If messages published without a key all land on one partition and the key appears empty, the connector is sending an empty byte array as the record key. Kafka hashes this non-null key like any other key, so every message with the empty key is routed to the same partition.
+
+To distribute messages across partitions, use one of these approaches:
+
+* Set a meaningful *Key*, such as a business key or correlation ID. This preserves ordering for messages that share the same key.
+* Configure the producer *Partitioner* as `UNIFORM_STICKY` or `ROUND_ROBIN`. Use `ROUND_ROBIN` when strict per-message rotation is required. Alternatively, keep the *Partitioner* as `NONE` and set the additional property `partitioner.ignore.keys=true`. All of these options ignore message keys for the producer configuration, so they don't preserve per-key ordering.
+* Set `-Dmule.kafka.publish.useNull=true` when Mule runtime starts. This setting is JVM-wide and applies to every Kafka producer in that runtime. A null message payload is then published as a null value, which creates a tombstone on compacted topics.
+
+Setting the *Partitioner* to `NONE` without `partitioner.ignore.keys=true` doesn't change the behavior for an unset *Key*.
 
 == Understand Commonly Thrown Exceptions
 
